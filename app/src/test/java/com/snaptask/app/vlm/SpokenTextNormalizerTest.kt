@@ -52,6 +52,36 @@ class SpokenTextNormalizerTest {
     }
 
     @Test
+    fun `normalizes afternoon hours with word of day`() {
+        assertEquals(
+            "в 14:00 стоматолог",
+            SpokenTextNormalizer.normalize("в два часа дня стоматолог"),
+        )
+        assertEquals(
+            "в среду в 14:00 стоматолог",
+            SpokenTextNormalizer.normalize("в среду в два часа дня стоматолог"),
+        )
+        assertEquals(
+            "в 17:00 встреча",
+            SpokenTextNormalizer.normalize("в пять часов дня встреча"),
+        )
+        assertEquals(
+            "в 14:00 стоматолог",
+            SpokenTextNormalizer.normalize("в 2 часа дня стоматолог"),
+        )
+        assertEquals(
+            "в 12:00 обед",
+            SpokenTextNormalizer.normalize("в двенадцать часов дня обед"),
+        )
+        // «дня» без «часа» — это длительность, а не время суток.
+        assertEquals("в два дня", SpokenTextNormalizer.normalize("в два дня"))
+        assertEquals(
+            "через 2 дня оплатить интернет",
+            SpokenTextNormalizer.normalize("через два дня оплатить интернет"),
+        )
+    }
+
+    @Test
     fun `keeps non-time number phrases untouched`() {
         assertEquals(
             "в десять раз больше",
@@ -135,5 +165,12 @@ class SpokenTextNormalizerTest {
         assertEquals(LocalDate.of(2026, 12, 17), internet.date)
         assertEquals(null, internet.time)
         assertTrue(EventParser.shouldUseQwen(internetText))
+
+        val doctorText2 = SpokenTextNormalizer.normalize("в среду в два часа дня стоматолог")
+        assertEquals("в среду в 14:00 стоматолог", doctorText2)
+        val wednesdayDoctor = EventParser.parse("", doctorText2, today)
+        assertEquals("Стоматолог", wednesdayDoctor.title)
+        assertEquals(LocalDate.of(2026, 12, 16), wednesdayDoctor.date)
+        assertEquals(LocalTime.of(14, 0), wednesdayDoctor.time)
     }
 }

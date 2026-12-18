@@ -190,7 +190,9 @@ internal object SpokenTextNormalizer {
                     minute = minutesParsed.value
                     index = minutesParsed.nextIndex
                     strong = true
-                } else if (lower in NON_TIME_NEXT) {
+                } else if (lower in NON_TIME_NEXT && lower !in TIME_OF_DAY) {
+                    // «дня» после «часа» — время суток («в два часа дня» → 14:00),
+                    // а не длительность; без «часа» оно по-прежнему отсекается выше.
                     return null
                 }
             }

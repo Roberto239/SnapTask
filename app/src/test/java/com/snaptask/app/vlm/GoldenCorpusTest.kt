@@ -681,6 +681,29 @@ class GoldenCorpusTest {
                     time = LocalTime.of(10, 0),
                 ),
             ),
+            VoiceCase(
+                name = "voice wednesday 2 pm doctor (without model answer)",
+                spoken = "в среду в два часа дня стоматолог",
+                normalized = "в среду в 14:00 стоматолог",
+                expectQwen = true,
+                expected = Expected(
+                    title = "Стоматолог",
+                    date = LocalDate.of(2026, 12, 16),
+                    time = LocalTime.of(14, 0),
+                ),
+            ),
+            VoiceCase(
+                name = "voice wednesday 2 pm doctor (qwen answer)",
+                spoken = "в среду в два часа дня стоматолог",
+                normalized = "в среду в 14:00 стоматолог",
+                raw = model("Стоматолог", date = "16.12.2026", time = "14:00"),
+                expectQwen = true,
+                expected = Expected(
+                    title = "Стоматолог",
+                    date = LocalDate.of(2026, 12, 16),
+                    time = LocalTime.of(14, 0),
+                ),
+            ),
         )
     }
 }
