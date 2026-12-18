@@ -13,11 +13,21 @@ object ReminderContract {
     const val EXTRA_TASK_ID = "com.snaptask.app.extra.TASK_ID"
     const val EXTRA_TITLE = "com.snaptask.app.extra.TITLE"
     const val EXTRA_TEXT = "com.snaptask.app.extra.TEXT"
+    const val EXTRA_REMINDER_SLOT = "com.snaptask.app.extra.REMINDER_SLOT"
+    const val EXTRA_REMINDER_OFFSET = "com.snaptask.app.extra.REMINDER_OFFSET"
+    const val EXTRA_SNOOZE_PRESET = "com.snaptask.app.extra.SNOOZE_PRESET"
 
     const val SNOOZE_DELAY_MS = 10 * 60 * 1000L
-    private const val SNOOZE_REQUEST_OFFSET = 100_000
 
-    fun reminderRequestCode(taskId: Long): Int = taskId.toInt()
+    private const val SNOOZE_REQUEST_OFFSET = 100_000
+    private const val REMINDER_SLOT_STEP = 200_000
+
+    /**
+     * Код запроса будильника. Слот 0 — основное напоминание (совместимо с
+     * версиями до 1.2.0), слоты 1..3 — дополнительные напоминания.
+     */
+    fun reminderRequestCode(taskId: Long, slot: Int = 0): Int =
+        taskId.toInt() + slot.coerceAtLeast(0) * REMINDER_SLOT_STEP
 
     fun snoozeRequestCode(taskId: Long): Int =
         taskId.toInt() + SNOOZE_REQUEST_OFFSET

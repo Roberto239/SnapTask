@@ -37,7 +37,12 @@ import com.snaptask.app.ui.screens.tasks.TasksScreen
 
 private const val TASK_EDITOR_ROUTE = "taskEditor"
 
-private fun taskEditorRoute(taskId: Long = 0L): String = "$TASK_EDITOR_ROUTE/$taskId"
+private fun taskEditorRoute(taskId: Long = 0L, action: String = ""): String =
+    if (action.isBlank()) {
+        "$TASK_EDITOR_ROUTE/$taskId"
+    } else {
+        "$TASK_EDITOR_ROUTE/$taskId?action=$action"
+    }
 
 enum class TopLevelDestination(
     val route: String,
@@ -55,6 +60,9 @@ fun SnapTaskRoot(
     onTaskOpened: () -> Unit = {},
     openSharedToken: Int = 0,
     onSharedOpened: () -> Unit = {},
+    openNewTaskAction: String? = null,
+    openNewTaskToken: Int = 0,
+    onNewTaskActionOpened: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -74,6 +82,15 @@ fun SnapTaskRoot(
             launchSingleTop = true
         }
         onSharedOpened()
+    }
+
+    LaunchedEffect(openNewTaskToken) {
+        val action = openNewTaskAction ?: return@LaunchedEffect
+        if (openNewTaskToken <= 0) return@LaunchedEffect
+        // Всегда новый экран редактора, чтобы действие шортката сработало
+        // и при уже открытом редакторе.
+        navController.navigate(taskEditorRoute(action = action))
+        onNewTaskActionOpened()
     }
 
     val showBottomBar = currentRoute == null ||
@@ -148,11 +165,15 @@ fun SnapTaskRoot(
                     SettingsScreen()
                 }
                 composable(
-                    route = "$TASK_EDITOR_ROUTE/{taskId}",
+                    route = "$TASK_EDITOR_ROUTE/{taskId}?action={action}",
                     arguments = listOf(
                         navArgument("taskId") {
                             type = NavType.LongType
                             defaultValue = 0L
+                        },
+                        navArgument("action") {
+                            type = NavType.StringType
+                            defaultValue = ""
                         },
                     ),
                 ) {

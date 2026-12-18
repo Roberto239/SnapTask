@@ -197,6 +197,12 @@ object EventParser {
     /** Гибридный маршрут: Qwen вызывается только для сложных текстов. */
     fun shouldUseQwen(ocrText: String): Boolean = EventHeuristics.shouldUseQwen(ocrText)
 
+    /** Разбор даты из произвольной фразы (используется голосовым редактированием). */
+    fun extractDateValue(text: String, today: LocalDate): LocalDate? = extractDate(text, today)
+
+    /** Разбор времени из произвольной фразы (используется голосовым редактированием). */
+    fun extractTimeValue(text: String): LocalTime? = extractTime(text)
+
     fun hasAllFields(rawText: String): Boolean {
         val fields = parseFields(rawText)
         return listOf("название", "описание", "дата", "время").all { !fields[it].isNullOrBlank() }

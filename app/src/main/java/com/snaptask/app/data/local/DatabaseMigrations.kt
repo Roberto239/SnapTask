@@ -117,3 +117,14 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_deletedAt` ON `tasks` (`deletedAt`)")
     }
 }
+
+/**
+ * Версия 4: несколько напоминаний на задачу (смещения в минутах до срока).
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `tasks` ADD COLUMN `reminderOffsets` TEXT NOT NULL DEFAULT ''",
+        )
+    }
+}

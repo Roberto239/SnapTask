@@ -1,6 +1,7 @@
 package com.snaptask.app.vlm
 
 import com.snaptask.app.domain.RecurrenceUnit
+import com.snaptask.app.domain.ReminderSchedule
 import com.snaptask.app.domain.TaskPriority
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -65,18 +66,24 @@ internal object EventHeuristics {
 
     private val RECURRENCE_FRAGMENT = Regex(
         "(?iu)\\b(?:кажд(?:ый|ую|ое|ые|ого)\\s+" +
-            "(?:день|утро|вечер|ночь|неделю|месяц|$WEEKDAY_WORD|числа|\\d{1,2}(?:-?го)?(?:\\s+числа)?)|" +
-            "ежедневно|еженедельно|ежемесячно|раз\\s+в\\s+(?:день|неделю|месяц)|" +
-            "по\\s+(?:$WEEKDAY_PLURAL|утрам|вечерам|дням|\\d{1,2}\\s*числам))\\b",
+            "(?:день|утро|вечер|ночь|неделю|месяц|год|вторую\\s+неделю|(?:2|две)\\s+недели|" +
+            "будний\\s+день|$WEEKDAY_WORD|числа|\\d{1,2}(?:-?го)?(?:\\s+числа)?)|" +
+            "ежедневно|еженедельно|ежемесячно|ежегодно|" +
+            "раз\\s+в\\s+(?:день|неделю|месяц|год|(?:2|две)\\s+недели)|" +
+            "по\\s+(?:будням|$WEEKDAY_PLURAL|утрам|вечерам|дням|\\d{1,2}\\s*числам))\\b",
     )
     private val TIME_WITH_PREP_FRAGMENT = Regex(
         "(?iu)(?<![а-яё])(?:в|во|к|до|около|после)\\s+\\d{1,2}[:.]\\d{2}(?!\\d)",
     )
     private val TIME_FRAGMENT = Regex("(?<!\\d)\\d{1,2}[:.]\\d{2}(?!\\d)")
+    private val YEARLY_DAY_MONTH = Regex(
+        "(?iu)(?<![\\d.])(\\d{1,2})\\s+" +
+            "(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*",
+    )
 
     // Повторение.
     private val DAILY_CUE = Regex(
-        "(?iu)(?:кажд(?:ый|ое|ую)\\s+(?:день|утро|вечер|ночь|будний\\s+день)|" +
+        "(?iu)(?:кажд(?:ый|ое|ую)\\s+(?:день|утро|вечер|ночь)|" +
             "ежедневно|раз\\s+в\\s+день|по\\s+(?:утрам|вечерам|дням))",
     )
     private val WEEKLY_CUE = Regex(
@@ -88,9 +95,20 @@ internal object EventHeuristics {
             "ежемесячно|раз\\s+в\\s+месяц|\\d{1,2}\\s*(?:-?го|числа)\\s+каждого\\s+месяца|" +
             "по\\s+\\d{1,2}\\s*числам)",
     )
+    private val WEEKDAYS_CUE = Regex(
+        "(?iu)(?:по\\s+будням|кажд(?:ый|ую|ое)\\s+будн(?:ий\\s+день|и|юю)|раз\\s+в\\s+будний\\s+день)",
+    )
+    private val BIWEEKLY_CUE = Regex(
+        "(?iu)(?:кажд(?:ые|ую)\\s+(?:(?:2|две)\\s+недели|вторую\\s+неделю)|" +
+            "раз\\s+в\\s+(?:2|две)\\s+недели)",
+    )
+    private val YEARLY_CUE = Regex(
+        "(?iu)(?:кажд(?:ый|ого)\\s+год|ежегодно|раз\\s+в\\s+год)",
+    )
     private val RECURRENCE_HINT = Regex(
-        "(?iu)(?:кажд|ежедневн|еженедельн|ежемесячн|раз\\s+в\\s+(?:день|неделю|месяц)|" +
-            "по\\s+(?:$WEEKDAY_PLURAL|утрам|вечерам|дням|\\d{1,2}\\s*числам)|регулярно|постоянно)",
+        "(?iu)(?:кажд|ежедневн|еженедельн|ежемесячн|ежегодн|раз\\s+в\\s+(?:день|неделю|месяц|год|" +
+            "(?:2|две)\\s+недели)|по\\s+(?:будням|$WEEKDAY_PLURAL|утрам|вечерам|дням|\\d{1,2}\\s*числам)|" +
+            "регулярно|постоянно)",
     )
     private val RECURRENCE_PLACEHOLDER = Regex(
         "(?iu)^\\s*(нет|пусто|никогда|однократно|один\\s+раз|none|null|-–—)\\s*$",
@@ -176,6 +194,9 @@ internal object EventHeuristics {
         if (text.isBlank()) return RecurrenceUnit.NONE
         val value = normalize(text)
         return when {
+            YEARLY_CUE.containsMatchIn(value) -> RecurrenceUnit.YEARLY
+            BIWEEKLY_CUE.containsMatchIn(value) -> RecurrenceUnit.BIWEEKLY
+            WEEKDAYS_CUE.containsMatchIn(value) -> RecurrenceUnit.WEEKDAYS
             MONTHLY_CUE.containsMatchIn(value) -> RecurrenceUnit.MONTHLY
             WEEKLY_CUE.containsMatchIn(value) -> RecurrenceUnit.WEEKLY
             DAILY_CUE.containsMatchIn(value) -> RecurrenceUnit.DAILY
@@ -187,13 +208,18 @@ internal object EventHeuristics {
         if (value.isBlank() || RECURRENCE_PLACEHOLDER.matches(value)) return RecurrenceUnit.NONE
         val v = normalize(value)
         return when {
+            v.contains("будн") -> RecurrenceUnit.WEEKDAYS
+            v.contains("ежегодн") || v.contains("каждый год") || v.contains("раз в год") ->
+                RecurrenceUnit.YEARLY
+            v.contains("2 недели") || v.contains("две недели") || v.contains("вторую неделю") ||
+                v.contains("биweekly") || v.contains("biweekly") -> RecurrenceUnit.BIWEEKLY
             v.contains("ежедневн") || v.contains("каждый день") || v.contains("каждое утро") ||
                 v.contains("каждый вечер") || v.contains("раз в день") -> RecurrenceUnit.DAILY
             v.contains("ежемесячн") || v.contains("каждый месяц") || v.contains("раз в месяц") ||
                 v.contains("месяц") || v.contains("числ") -> RecurrenceUnit.MONTHLY
             v.contains("еженедельн") || v.contains("каждую неделю") || v.contains("недел") ||
                 v.contains("раз в неделю") || WEEKDAY.containsMatchIn(v) -> RecurrenceUnit.WEEKLY
-            v.contains("ежедневн") || v.contains("день") -> RecurrenceUnit.DAILY
+            v.contains("день") -> RecurrenceUnit.DAILY
             else -> RecurrenceUnit.NONE
         }
     }
@@ -286,7 +312,37 @@ internal object EventHeuristics {
             RecurrenceUnit.DAILY -> today
             RecurrenceUnit.WEEKLY -> extractWeekdayDate(text, today) ?: today
             RecurrenceUnit.MONTHLY -> extractDayOfMonthDate(text, today) ?: today
+            RecurrenceUnit.WEEKDAYS -> ReminderSchedule.firstWeekdayOnOrAfter(today)
+            RecurrenceUnit.BIWEEKLY -> extractWeekdayDate(text, today) ?: today
+            RecurrenceUnit.YEARLY -> extractYearlyDate(text, today) ?: today
         }
+
+    /** Ближайшая дата «день + месяц» для ежегодного повторения. */
+    fun extractYearlyDate(text: String, today: LocalDate): LocalDate? {
+        val match = YEARLY_DAY_MONTH.find(text) ?: return null
+        val day = match.groupValues[1].toIntOrNull() ?: return null
+        val month = monthOf(match.groupValues[2]) ?: return null
+        if (month !in 1..12) return null
+        val current = runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+        if (current != null && current >= today) return current
+        return runCatching { LocalDate.of(today.year + 1, month, day) }.getOrNull()
+    }
+
+    private fun monthOf(stem: String): Int? = when {
+        stem.startsWith("январ") -> 1
+        stem.startsWith("феврал") -> 2
+        stem.startsWith("март") -> 3
+        stem.startsWith("апрел") -> 4
+        stem.startsWith("ма") -> 5
+        stem.startsWith("июн") -> 6
+        stem.startsWith("июл") -> 7
+        stem.startsWith("август") -> 8
+        stem.startsWith("сентябр") -> 9
+        stem.startsWith("октябр") -> 10
+        stem.startsWith("ноябр") -> 11
+        stem.startsWith("декабр") -> 12
+        else -> null
+    }
 
     fun extractBareHour(text: String): LocalTime? {
         for (match in BARE_HOUR.findAll(text)) {
@@ -319,7 +375,10 @@ internal object EventHeuristics {
         val normalized = normalize(text)
         if (DAILY_CUE.containsMatchIn(normalized) ||
             WEEKLY_CUE.containsMatchIn(normalized) ||
-            MONTHLY_CUE.containsMatchIn(normalized)
+            MONTHLY_CUE.containsMatchIn(normalized) ||
+            WEEKDAYS_CUE.containsMatchIn(normalized) ||
+            BIWEEKLY_CUE.containsMatchIn(normalized) ||
+            YEARLY_CUE.containsMatchIn(normalized)
         ) {
             return true
         }

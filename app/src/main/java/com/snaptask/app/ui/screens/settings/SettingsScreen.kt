@@ -1,5 +1,8 @@
 package com.snaptask.app.ui.screens.settings
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,11 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -44,6 +50,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptask.app.BuildConfig
 import com.snaptask.app.domain.ThemeMode
 import com.snaptask.app.ui.components.NotificationSettingsCard
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 private val CATEGORY_COLORS = listOf(
     0xFF326BE6,
@@ -62,7 +70,20 @@ fun SettingsScreen(
 ) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
+    val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
     var showAddCategory by remember { mutableStateOf(false) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri -> uri?.let(viewModel::exportBackup) }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) pendingImportUri = uri }
+    val exportIcsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/calendar"),
+    ) { uri -> uri?.let(viewModel::exportIcs) }
 
     Column(
         modifier = Modifier
@@ -109,6 +130,81 @@ fun SettingsScreen(
         }
 
         NotificationSettingsCard()
+
+        Text(
+            text = "Резервная копия",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Архив .zip с задачами, категориями, чек-листами и фото. " +
+                        "Файл сохраняется туда, куда вы укажете; работает офлайн.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = { exportBackupLauncher.launch(backupFileName("zip")) },
+                    enabled = !backupBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Экспортировать резервную копию")
+                }
+                OutlinedButton(
+                    onClick = {
+                        importBackupLauncher.launch(
+                            arrayOf(
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "application/octet-stream",
+                            ),
+                        )
+                    },
+                    enabled = !backupBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Импортировать резервную копию")
+                }
+                OutlinedButton(
+                    onClick = { exportIcsLauncher.launch(icsFileName()) },
+                    enabled = !backupBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Выгрузить задачи в календарь (.ics)")
+                }
+                if (backupBusy) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            text = "Выполняется…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                backupMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
 
         Text(
             text = "Категории",
@@ -224,6 +320,44 @@ fun SettingsScreen(
             },
         )
     }
+
+    pendingImportUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImportUri = null },
+            title = { Text("Импорт резервной копии") },
+            text = {
+                Text(
+                    "Все текущие задачи, категории, чек-листы и фото будут заменены " +
+                        "содержимым архива. Продолжить?",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingImportUri = null
+                        viewModel.importBackup(uri)
+                    },
+                ) {
+                    Text("Заменить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportUri = null }) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
+}
+
+private fun backupFileName(extension: String): String {
+    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+    return "snaptask-backup-$stamp.$extension"
+}
+
+private fun icsFileName(): String {
+    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+    return "snaptask-$stamp.ics"
 }
 
 @Composable

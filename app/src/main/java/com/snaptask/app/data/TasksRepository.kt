@@ -9,6 +9,7 @@ import com.snaptask.app.data.local.SnapTaskDatabase
 import com.snaptask.app.data.local.TaskDao
 import com.snaptask.app.data.local.TaskEntity
 import com.snaptask.app.data.local.TaskWithCategory
+import com.snaptask.app.domain.ReminderOffsets
 import com.snaptask.app.domain.ReminderSchedule
 import com.snaptask.app.notifications.AlarmScheduler
 import com.snaptask.app.notifications.ReminderNotifications
@@ -157,16 +158,20 @@ class OfflineTasksRepository @Inject constructor(
     }
 
     override suspend fun advanceRecurring(taskId: Long, nextDueAt: Long) {
-        taskDao.updateDueAt(taskId, nextDueAt, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        taskDao.updateDueAt(taskId, nextDueAt, now)
         alarmScheduler.cancelSnooze(taskId)
-        alarmScheduler.scheduleReminder(taskId, nextDueAt)
+        alarmScheduler.cancelReminders(taskId)
+        val task = taskDao.getTask(taskId)?.task ?: return
+        if (task.isCompleted) return
+        scheduleFutureReminders(task, nextDueAt, now)
     }
 
     override suspend fun rescheduleAll(notifyOverdue: Boolean) {
         val now = System.currentTimeMillis()
         val tasks = taskDao.getAllTasks()
 
-        tasks.forEach { task -> alarmScheduler.cancelReminder(task.id) }
+        tasks.forEach { task -> alarmScheduler.cancelReminders(task.id) }
 
         tasks.forEach { task ->
             val isDeleted = task.deletedAt != null
@@ -175,7 +180,7 @@ class OfflineTasksRepository @Inject constructor(
             when {
                 task.isCompleted || isDeleted -> Unit
                 dueAt > now + ReminderSchedule.FUTURE_THRESHOLD_MS ->
-                    alarmScheduler.scheduleReminder(task.id, dueAt)
+                    scheduleFutureReminders(task, dueAt, now)
                 notifyOverdue ->
                     alarmScheduler.scheduleReminder(
                         task.id,
@@ -188,6 +193,7 @@ class OfflineTasksRepository @Inject constructor(
     private fun syncReminder(task: TaskEntity) {
         reminderNotifications.cancel(task.id)
         alarmScheduler.cancelSnooze(task.id)
+        alarmScheduler.cancelReminders(task.id)
         val now = System.currentTimeMillis()
         if (
             ReminderSchedule.shouldSchedule(
@@ -197,9 +203,21 @@ class OfflineTasksRepository @Inject constructor(
                 now = now,
             )
         ) {
-            alarmScheduler.scheduleReminder(task.id, task.dueAt!!)
-        } else {
-            alarmScheduler.cancelReminder(task.id)
+            scheduleFutureReminders(task, task.dueAt!!, now)
         }
+    }
+
+    private fun scheduleFutureReminders(task: TaskEntity, dueAt: Long, now: Long) {
+        val offsets = ReminderOffsets.parse(task.reminderOffsets)
+        ReminderSchedule.triggersFor(dueAt, offsets)
+            .filter { it.triggerAt > now + ReminderSchedule.FUTURE_THRESHOLD_MS }
+            .forEach { reminder ->
+                alarmScheduler.scheduleReminder(
+                    taskId = task.id,
+                    triggerAt = reminder.triggerAt,
+                    slot = reminder.slot,
+                    offsetMinutes = reminder.offsetMinutes,
+                )
+            }
     }
 }

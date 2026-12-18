@@ -33,7 +33,11 @@ class ReminderReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 when (intent.action) {
-                    ReminderContract.ACTION_REMINDER -> showReminder(taskId)
+                    ReminderContract.ACTION_REMINDER -> showReminder(
+                        taskId = taskId,
+                        slot = intent.getIntExtra(ReminderContract.EXTRA_REMINDER_SLOT, 0),
+                        offsetMinutes = intent.getIntExtra(ReminderContract.EXTRA_REMINDER_OFFSET, 0),
+                    )
                     ReminderContract.ACTION_SNOOZE_FIRE -> showSnoozed(intent, taskId)
                 }
             } finally {
@@ -42,11 +46,15 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun showReminder(taskId: Long) {
+    private suspend fun showReminder(taskId: Long, slot: Int, offsetMinutes: Int) {
         val task = tasksRepository.getTask(taskId) ?: return
         if (task.task.isCompleted) return
 
-        notifications.showReminder(task)
+        notifications.showReminder(task, slot = slot, offsetMinutes = offsetMinutes)
+
+        // Дополнительное напоминание приходит заранее и не сдвигает повторение:
+        // серию двигает только основное напоминание в срок.
+        if (slot != 0) return
 
         val recurrence = RecurrenceUnit.fromValue(task.task.recurrenceUnit)
         val dueAt = task.task.dueAt ?: return
@@ -64,7 +72,8 @@ class ReminderReceiver : BroadcastReceiver() {
             ?: task.task.title
         val text = intent.getStringExtra(ReminderContract.EXTRA_TEXT)
             ?: "Срок: ${task.task.dueAt?.let { com.snaptask.app.ui.util.formatDateTime(it) } ?: ""}"
+        val slot = intent.getIntExtra(ReminderContract.EXTRA_REMINDER_SLOT, 0)
 
-        notifications.showSnoozed(taskId, title, text)
+        notifications.showSnoozed(taskId, title, text, slot)
     }
 }

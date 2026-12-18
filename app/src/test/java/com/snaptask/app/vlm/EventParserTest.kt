@@ -502,4 +502,67 @@ class EventParserTest {
         assertFalse(EventParser.hasCompleteAnswer(partial))
         assertTrue(EventParser.hasCompleteAnswer(complete))
     }
+
+    @Test
+    fun `parses weekdays recurrence and anchors at nearest weekday`() {
+        val ocr = "по будням в 8:00 зарядка"
+
+        val event = EventParser.parse("", ocr, today)
+
+        assertEquals("Зарядка", event.title)
+        assertEquals(LocalDate.of(2026, 12, 15), event.date)
+        assertEquals(LocalTime.of(8, 0), event.time)
+        assertEquals(RecurrenceUnit.WEEKDAYS, event.recurrence)
+        assertTrue(EventParser.shouldUseQwen(ocr))
+    }
+
+    @Test
+    fun `parses biweekly recurrence anchored to weekday`() {
+        val ocr = "каждые 2 недели во вторник в 8:00 бассейн"
+
+        val event = EventParser.parse("", ocr, today)
+
+        assertEquals("Бассейн", event.title)
+        assertEquals(LocalDate.of(2026, 12, 15), event.date)
+        assertEquals(LocalTime.of(8, 0), event.time)
+        assertEquals(RecurrenceUnit.BIWEEKLY, event.recurrence)
+        assertTrue(EventParser.shouldUseQwen(ocr))
+    }
+
+    @Test
+    fun `parses yearly recurrence and rolls passed date to next year`() {
+        val ocr = "ежегодно 9 мая в 10:00 поздравить маму"
+
+        val event = EventParser.parse("", ocr, today)
+
+        assertEquals("Поздравить маму", event.title)
+        assertEquals(LocalDate.of(2027, 5, 9), event.date)
+        assertEquals(LocalTime.of(10, 0), event.time)
+        assertEquals(RecurrenceUnit.YEARLY, event.recurrence)
+        assertTrue(EventParser.shouldUseQwen(ocr))
+    }
+
+    @Test
+    fun `accepts new recurrence values from model only with grounded cue`() {
+        assertEquals(RecurrenceUnit.WEEKDAYS, EventHeuristics.parseRecurrenceValue("По будням"))
+        assertEquals(
+            RecurrenceUnit.BIWEEKLY,
+            EventHeuristics.parseRecurrenceValue("Каждые 2 недели"),
+        )
+        assertEquals(RecurrenceUnit.YEARLY, EventHeuristics.parseRecurrenceValue("Ежегодно"))
+
+        val grounded = EventParser.parse(
+            rawText = "Повторение: Ежегодно",
+            ocrText = "заниматься английским ежегодно",
+            today = today,
+        )
+        assertEquals(RecurrenceUnit.YEARLY, grounded.recurrence)
+
+        val hallucinated = EventParser.parse(
+            rawText = "Повторение: Ежегодно",
+            ocrText = "позвонить маме",
+            today = today,
+        )
+        assertEquals(RecurrenceUnit.NONE, hallucinated.recurrence)
+    }
 }

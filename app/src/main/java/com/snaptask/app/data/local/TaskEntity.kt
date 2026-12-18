@@ -1,5 +1,6 @@
 package com.snaptask.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -27,5 +28,6 @@ data class TaskEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     val recognizedText: String = "",
     val recurrenceUnit: Int = 0,
+    @ColumnInfo(defaultValue = "''") val reminderOffsets: String = "",
     val deletedAt: Long? = null,
 )

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.snaptask.app.domain.ReminderOffsets
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,19 +21,30 @@ class AlarmScheduler @Inject constructor(
     fun canScheduleExactAlarms(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
 
-    fun scheduleReminder(taskId: Long, triggerAt: Long) {
+    fun scheduleReminder(
+        taskId: Long,
+        triggerAt: Long,
+        slot: Int = 0,
+        offsetMinutes: Int = 0,
+    ) {
         schedule(
-            intent = reminderIntent(taskId),
-            requestCode = ReminderContract.reminderRequestCode(taskId),
+            intent = reminderIntent(taskId, slot, offsetMinutes),
+            requestCode = ReminderContract.reminderRequestCode(taskId, slot),
             triggerAt = triggerAt,
         )
     }
 
-    fun cancelReminder(taskId: Long) {
+    fun cancelReminder(taskId: Long, slot: Int = 0) {
         cancel(
-            intent = reminderIntent(taskId),
-            requestCode = ReminderContract.reminderRequestCode(taskId),
+            intent = reminderIntent(taskId, slot),
+            requestCode = ReminderContract.reminderRequestCode(taskId, slot),
         )
+    }
+
+    fun cancelReminders(taskId: Long) {
+        for (slot in 0..ReminderOffsets.MAX_EXTRA_REMINDERS) {
+            cancelReminder(taskId, slot)
+        }
     }
 
     fun scheduleSnooze(
@@ -40,12 +52,14 @@ class AlarmScheduler @Inject constructor(
         triggerAt: Long,
         title: String,
         text: String,
+        slot: Int = 0,
     ) {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderContract.ACTION_SNOOZE_FIRE
             putExtra(ReminderContract.EXTRA_TASK_ID, taskId)
             putExtra(ReminderContract.EXTRA_TITLE, title)
             putExtra(ReminderContract.EXTRA_TEXT, text)
+            putExtra(ReminderContract.EXTRA_REMINDER_SLOT, slot)
         }
         schedule(
             intent = intent,
@@ -65,14 +79,20 @@ class AlarmScheduler @Inject constructor(
     }
 
     fun cancelAll(taskId: Long) {
-        cancelReminder(taskId)
+        cancelReminders(taskId)
         cancelSnooze(taskId)
     }
 
-    private fun reminderIntent(taskId: Long): Intent =
+    private fun reminderIntent(
+        taskId: Long,
+        slot: Int = 0,
+        offsetMinutes: Int = 0,
+    ): Intent =
         Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderContract.ACTION_REMINDER
             putExtra(ReminderContract.EXTRA_TASK_ID, taskId)
+            putExtra(ReminderContract.EXTRA_REMINDER_SLOT, slot)
+            putExtra(ReminderContract.EXTRA_REMINDER_OFFSET, offsetMinutes)
         }
 
     private fun schedule(intent: Intent, requestCode: Int, triggerAt: Long) {

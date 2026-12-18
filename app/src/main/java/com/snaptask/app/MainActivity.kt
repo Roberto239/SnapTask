@@ -19,10 +19,14 @@ import com.snaptask.app.data.ShareDraftStore
 import com.snaptask.app.notifications.ReminderContract
 import com.snaptask.app.ui.AppViewModel
 import com.snaptask.app.ui.navigation.SnapTaskRoot
+import com.snaptask.app.ui.screens.taskeditor.EDITOR_ACTION_PHOTO
+import com.snaptask.app.ui.screens.taskeditor.EDITOR_ACTION_VOICE
 import com.snaptask.app.ui.theme.SnapTaskTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+
+private data class EditorLaunchRequest(val action: String, val token: Int)
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -32,6 +36,8 @@ class MainActivity : ComponentActivity() {
 
     private val pendingTaskId = MutableStateFlow<Long?>(null)
     private val openSharedToken = MutableStateFlow(0)
+    private val pendingEditorLaunch = MutableStateFlow<EditorLaunchRequest?>(null)
+    private var editorLaunchCounter = 0
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -42,7 +48,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         if (savedInstanceState == null) {
-            if (!handleShareIntent(intent)) {
+            if (!handleShortcutIntent(intent) && !handleShareIntent(intent)) {
                 pendingTaskId.value = intent.taskIdExtra()
             }
         }
@@ -52,6 +58,7 @@ class MainActivity : ComponentActivity() {
             val themeMode by appViewModel.themeMode.collectAsStateWithLifecycle()
             val openTaskId by pendingTaskId.collectAsStateWithLifecycle()
             val sharedToken by openSharedToken.collectAsStateWithLifecycle()
+            val editorLaunch by pendingEditorLaunch.collectAsStateWithLifecycle()
 
             SnapTaskTheme(themeMode = themeMode) {
                 SnapTaskRoot(
@@ -66,6 +73,14 @@ class MainActivity : ComponentActivity() {
                             intent.action = null
                         }
                     },
+                    openNewTaskAction = editorLaunch?.action,
+                    openNewTaskToken = editorLaunch?.token ?: 0,
+                    onNewTaskActionOpened = {
+                        pendingEditorLaunch.value = null
+                        if (intent.action == ACTION_NEW_VOICE || intent.action == ACTION_NEW_PHOTO) {
+                            intent.action = null
+                        }
+                    },
                 )
             }
         }
@@ -76,9 +91,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (!handleShareIntent(intent)) {
+        if (!handleShortcutIntent(intent) && !handleShareIntent(intent)) {
             intent.taskIdExtra()?.let { pendingTaskId.value = it }
         }
+    }
+
+    private fun handleShortcutIntent(intent: Intent?): Boolean {
+        val action = when (intent?.action) {
+            ACTION_NEW_VOICE -> EDITOR_ACTION_VOICE
+            ACTION_NEW_PHOTO -> EDITOR_ACTION_PHOTO
+            else -> return false
+        }
+        editorLaunchCounter += 1
+        pendingEditorLaunch.value = EditorLaunchRequest(action, editorLaunchCounter)
+        return true
     }
 
     private fun handleShareIntent(intent: Intent?): Boolean {
@@ -108,4 +134,9 @@ class MainActivity : ComponentActivity() {
 
     private fun Intent?.taskIdExtra(): Long? =
         this?.getLongExtra(ReminderContract.EXTRA_TASK_ID, 0L)?.takeIf { it != 0L }
+
+    companion object {
+        const val ACTION_NEW_VOICE = "com.snaptask.app.action.NEW_VOICE"
+        const val ACTION_NEW_PHOTO = "com.snaptask.app.action.NEW_PHOTO"
+    }
 }

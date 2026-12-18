@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:exported="false"
+        android:icon="@drawable/ic_shortcut_voice"
+        android:shortcutDisabledMessage="@string/shortcut_disabled"
+        android:shortcutId="new_voice"
+        android:shortcutLongLabel="@string/shortcut_voice_long"
+        android:shortcutShortLabel="@string/shortcut_voice_short">
+        <intent
+            android:action="com.snaptask.app.action.NEW_VOICE"
+            android:targetClass="com.snaptask.app.MainActivity"
+            android:targetPackage="com.snaptask.app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:exported="false"
+        android:icon="@drawable/ic_shortcut_photo"
+        android:shortcutDisabledMessage="@string/shortcut_disabled"
+        android:shortcutId="new_photo"
+        android:shortcutLongLabel="@string/shortcut_photo_long"
+        android:shortcutShortLabel="@string/shortcut_photo_short">
+        <intent
+            android:action="com.snaptask.app.action.NEW_PHOTO"
+            android:targetClass="com.snaptask.app.MainActivity"
+            android:targetPackage="com.snaptask.app" />
+    </shortcut>
+</shortcuts>

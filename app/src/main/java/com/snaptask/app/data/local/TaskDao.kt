@@ -2,6 +2,7 @@ package com.snaptask.app.data.local
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
@@ -81,4 +82,10 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks WHERE deletedAt IS NOT NULL")
     suspend fun clearTrash()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllReplacing(tasks: List<TaskEntity>)
+
+    @Query("DELETE FROM tasks")
+    suspend fun deleteAll()
 }

@@ -11,6 +11,9 @@ interface ChecklistDao {
     @Query("SELECT * FROM checklist_items WHERE taskId = :taskId ORDER BY sortOrder ASC, id ASC")
     fun observeForTask(taskId: Long): Flow<List<ChecklistItemEntity>>
 
+    @Query("SELECT * FROM checklist_items ORDER BY taskId ASC, sortOrder ASC, id ASC")
+    suspend fun getAll(): List<ChecklistItemEntity>
+
     @Insert
     suspend fun insertAll(items: List<ChecklistItemEntity>)
 
@@ -22,4 +25,7 @@ interface ChecklistDao {
 
     @Query("DELETE FROM checklist_items WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM checklist_items")
+    suspend fun deleteAll()
 }

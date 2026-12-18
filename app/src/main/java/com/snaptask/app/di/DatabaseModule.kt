@@ -7,6 +7,7 @@ import com.snaptask.app.data.local.CategoryDao
 import com.snaptask.app.data.local.ChecklistDao
 import com.snaptask.app.data.local.MIGRATION_1_2
 import com.snaptask.app.data.local.MIGRATION_2_3
+import com.snaptask.app.data.local.MIGRATION_3_4
 import com.snaptask.app.data.local.SnapTaskDatabase
 import com.snaptask.app.data.local.TaskDao
 import dagger.Module
@@ -24,7 +25,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): SnapTaskDatabase =
         Room.databaseBuilder(context, SnapTaskDatabase::class.java, "snaptask.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
 
     @Provides

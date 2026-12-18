@@ -11,7 +11,7 @@ import androidx.room.RoomDatabase
         ReminderEntity::class,
         AttachmentEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class SnapTaskDatabase : RoomDatabase() {

@@ -69,7 +69,9 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptask.app.domain.RecurrenceUnit
+import com.snaptask.app.domain.ReminderOffsets
 import com.snaptask.app.domain.TaskPriority
+import com.snaptask.app.domain.summary
 import com.snaptask.app.ui.components.PhotoImage
 import com.snaptask.app.ui.components.PhotoViewerDialog
 import com.snaptask.app.ui.icons.AppIcons
@@ -128,6 +130,20 @@ fun TaskEditorScreen(
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { onClose() }
+    }
+
+    // Запуск из App Shortcuts: сразу открыть микрофон или камеру.
+    LaunchedEffect(state.autoStartAction) {
+        when (state.autoStartAction) {
+            EDITOR_ACTION_VOICE -> {
+                startVoiceInput()
+                viewModel.consumeAutoStartAction()
+            }
+            EDITOR_ACTION_PHOTO -> {
+                showCamera = true
+                viewModel.consumeAutoStartAction()
+            }
+        }
     }
 
     if (showCamera) {
@@ -273,10 +289,27 @@ fun TaskEditorScreen(
                 }
                 Text(
                     text = "Офлайн-диктовка: Vosk small-ru распознает речь и заполнит название, " +
-                        "срок, категорию, приоритет, повторение и чек-лист.",
+                        "срок, категорию, приоритет, повторение и чек-лист. В уже заполненной " +
+                        "задаче можно сказать «перенеси на завтра в 10» или «напомни за час до».",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                state.voiceNotice?.let { notice ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            AppIcons.AiSparkle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
 
             SectionTitle("Фотография")
@@ -558,7 +591,7 @@ fun TaskEditorScreen(
                             event.categoryName?.let { add("Категория: $it") }
                             event.priority?.let { add("Приоритет: ${it.label}") }
                             if (event.recurrence != RecurrenceUnit.NONE) {
-                                add("Повторение: ${event.recurrence.label}")
+                                add("Повторение: ${event.recurrence.summary(event.date) ?: event.recurrence.label}")
                             }
                         }
                         if (extraParts.isNotEmpty()) {
@@ -671,6 +704,38 @@ fun TaskEditorScreen(
                 }
             }
 
+            SectionTitle("Напоминания")
+            Text(
+                text = if (state.dueDate == null) {
+                    "Сначала выберите дату и время срока — тогда можно будет добавить напоминания заранее."
+                } else {
+                    "В срок придёт основное напоминание. Дополнительные придут заранее — до трёх."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val options = (
+                    ReminderOffsets.PRESETS.map { it.minutes } +
+                        state.reminderOffsets.filter { minutes ->
+                            ReminderOffsets.PRESETS.none { it.minutes == minutes }
+                        }
+                    ).distinct().sortedDescending()
+                options.forEach { minutes ->
+                    FilterChip(
+                        selected = minutes in state.reminderOffsets,
+                        enabled = state.dueDate != null,
+                        onClick = { viewModel.toggleReminderOffset(minutes) },
+                        label = { Text(ReminderOffsets.label(minutes)) },
+                    )
+                }
+            }
+
             SectionTitle("Приоритет")
             Row(
                 modifier = Modifier
@@ -711,6 +776,20 @@ fun TaskEditorScreen(
                         label = { Text(unit.label) },
                     )
                 }
+            }
+            state.recurrence.summary(state.dueDate)?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (state.recurrence != RecurrenceUnit.NONE) {
+                Text(
+                    text = "Повторение идёт от даты срока: выберите день или число в поле «Дата».",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             SectionTitle("Категория")

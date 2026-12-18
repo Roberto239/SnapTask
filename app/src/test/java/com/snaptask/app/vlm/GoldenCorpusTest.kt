@@ -449,6 +449,40 @@ class GoldenCorpusTest {
                     time = LocalTime.of(10, 0),
                 ),
             ),
+            PhotoCase(
+                name = "photo weekdays charge",
+                ocr = "по будням в 8:00 зарядка",
+                expectQwen = true,
+                expected = Expected(
+                    title = "Зарядка",
+                    date = LocalDate.of(2026, 12, 15),
+                    time = LocalTime.of(8, 0),
+                    recurrence = RecurrenceUnit.WEEKDAYS,
+                ),
+            ),
+            PhotoCase(
+                name = "photo biweekly pool",
+                ocr = "каждые 2 недели во вторник в 8:00 бассейн",
+                raw = model("Бассейн", date = "15.12.2026", time = "08:00", recurrence = "Каждые 2 недели"),
+                expectQwen = true,
+                expected = Expected(
+                    title = "Бассейн",
+                    date = LocalDate.of(2026, 12, 15),
+                    time = LocalTime.of(8, 0),
+                    recurrence = RecurrenceUnit.BIWEEKLY,
+                ),
+            ),
+            PhotoCase(
+                name = "photo yearly birthday greeting",
+                ocr = "ежегодно 9 мая в 10:00 поздравить маму",
+                expectQwen = true,
+                expected = Expected(
+                    title = "Поздравить маму",
+                    date = LocalDate.of(2027, 5, 9),
+                    time = LocalTime.of(10, 0),
+                    recurrence = RecurrenceUnit.YEARLY,
+                ),
+            ),
         )
 
         val VOICE_CASES = listOf(
@@ -702,6 +736,30 @@ class GoldenCorpusTest {
                     title = "Стоматолог",
                     date = LocalDate.of(2026, 12, 16),
                     time = LocalTime.of(14, 0),
+                ),
+            ),
+            VoiceCase(
+                name = "voice weekdays morning charge",
+                spoken = "по будням в восемь утра зарядка",
+                normalized = "по будням в 08:00 зарядка",
+                expectQwen = true,
+                expected = Expected(
+                    title = "Зарядка",
+                    date = LocalDate.of(2026, 12, 15),
+                    time = LocalTime.of(8, 0),
+                    recurrence = RecurrenceUnit.WEEKDAYS,
+                ),
+            ),
+            VoiceCase(
+                name = "voice yearly greet mom on ninth of may",
+                spoken = "ежегодно девятого мая в десять утра поздравить маму",
+                normalized = "ежегодно 9 мая в 10:00 поздравить маму",
+                expectQwen = true,
+                expected = Expected(
+                    title = "Поздравить маму",
+                    date = LocalDate.of(2027, 5, 9),
+                    time = LocalTime.of(10, 0),
+                    recurrence = RecurrenceUnit.YEARLY,
                 ),
             ),
         )

@@ -28,7 +28,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.snaptask.app.data.local.TaskWithCategory
+import com.snaptask.app.domain.DateUtils
+import com.snaptask.app.domain.RecurrenceUnit
+import com.snaptask.app.domain.ReminderOffsets
 import com.snaptask.app.domain.TaskPriority
+import com.snaptask.app.domain.summary
 import com.snaptask.app.ui.theme.color
 import com.snaptask.app.ui.util.formatDateTime
 
@@ -113,6 +117,28 @@ fun TaskListItem(
                             )
                         }
                     }
+                }
+                val dueDate = task.dueAt?.let { DateUtils.toLocalDate(it) }
+                val recurrence = RecurrenceUnit.fromValue(task.recurrenceUnit)
+                val offsets = ReminderOffsets.scheduled(ReminderOffsets.parse(task.reminderOffsets))
+                val details = buildList {
+                    recurrence.summary(dueDate)?.let(::add)
+                    if (offsets.isNotEmpty()) {
+                        add(
+                            "Напоминания: " + offsets.joinToString(", ") { minutes ->
+                                ReminderOffsets.labelLower(minutes)
+                            },
+                        )
+                    }
+                }
+                if (details.isNotEmpty()) {
+                    Text(
+                        text = details.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 

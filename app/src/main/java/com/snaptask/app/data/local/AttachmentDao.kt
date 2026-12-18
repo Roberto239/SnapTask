@@ -15,6 +15,9 @@ interface AttachmentDao {
     @Query("SELECT * FROM attachments WHERE taskId = :taskId ORDER BY createdAt ASC")
     suspend fun getForTask(taskId: Long): List<AttachmentEntity>
 
+    @Query("SELECT * FROM attachments")
+    suspend fun getAll(): List<AttachmentEntity>
+
     @Query("SELECT uri FROM attachments")
     suspend fun getAllUris(): List<String>
 
@@ -26,4 +29,7 @@ interface AttachmentDao {
 
     @Query("DELETE FROM attachments WHERE taskId = :taskId")
     suspend fun deleteForTask(taskId: Long)
+
+    @Query("DELETE FROM attachments")
+    suspend fun deleteAll()
 }

@@ -63,6 +63,27 @@ class PhotoStorage @Inject constructor(
         }
     }
 
+    /** Лежит ли файл в хранилище фотографий приложения. */
+    fun isOwnedPhoto(file: File): Boolean =
+        runCatching { file.parentFile?.canonicalFile == photosDir.canonicalFile }
+            .getOrDefault(false)
+
+    /** Копирует фото из распакованной резервной копии в хранилище приложения. */
+    fun importBackupPhoto(source: File): File {
+        val target = newPhotoFile()
+        try {
+            source.inputStream().use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output, DEFAULT_BUFFER_SIZE)
+                }
+            }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+        return target
+    }
+
     /**
      * Удаляет файлы, которые не привязаны ни к одной задаче.
      * Свежие файлы не трогаем: пользователь мог только что сделать снимок.

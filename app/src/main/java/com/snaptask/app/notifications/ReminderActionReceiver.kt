@@ -6,6 +6,8 @@ import android.content.Intent
 import com.snaptask.app.data.TasksRepository
 import com.snaptask.app.di.ApplicationScope
 import com.snaptask.app.domain.RecurrenceUnit
+import com.snaptask.app.domain.ReminderSchedule
+import com.snaptask.app.domain.SnoozePreset
 import com.snaptask.app.ui.util.formatDateTime
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -36,7 +38,10 @@ class ReminderActionReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 when (intent.action) {
-                    ReminderContract.ACTION_COMPLETE -> complete(taskId)
+                    ReminderContract.ACTION_COMPLETE -> complete(
+                        taskId = taskId,
+                        slot = intent.getIntExtra(ReminderContract.EXTRA_REMINDER_SLOT, 0),
+                    )
                     ReminderContract.ACTION_SNOOZE -> snooze(intent, taskId)
                 }
             } finally {
@@ -45,17 +50,26 @@ class ReminderActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun complete(taskId: Long) {
+    private suspend fun complete(taskId: Long, slot: Int) {
         notifications.cancel(taskId)
         val task = tasksRepository.getTask(taskId) ?: return
 
-        val isRecurring = RecurrenceUnit.fromValue(task.task.recurrenceUnit) != RecurrenceUnit.NONE
-        if (isRecurring) {
-            // Текущее повторение уже сдвинуто на следующую дату — серия продолжается.
-            alarmScheduler.cancelSnooze(taskId)
-        } else {
+        val recurrence = RecurrenceUnit.fromValue(task.task.recurrenceUnit)
+        if (recurrence == RecurrenceUnit.NONE) {
             tasksRepository.setCompleted(taskId, completed = true)
+            return
         }
+
+        // Основное напоминание уже сдвинуло повторение на следующую дату —
+        // серия продолжается, достаточно убрать отсрочку.
+        alarmScheduler.cancelSnooze(taskId)
+        if (slot == 0) return
+
+        // Дополнительное напоминание пришло заранее: завершаем текущее
+        // повторение и переносим задачу на следующее.
+        val dueAt = task.task.dueAt ?: return
+        val next = ReminderSchedule.nextOccurrenceSkippingCurrent(dueAt, recurrence) ?: return
+        tasksRepository.advanceRecurring(taskId, next)
     }
 
     private suspend fun snooze(intent: Intent, taskId: Long) {
@@ -67,12 +81,18 @@ class ReminderActionReceiver : BroadcastReceiver() {
         val text = intent.getStringExtra(ReminderContract.EXTRA_TEXT)
             ?: task.task.dueAt?.let { "Срок: ${formatDateTime(it)}" }
             ?: "Напоминание SnapTask"
+        val slot = intent.getIntExtra(ReminderContract.EXTRA_REMINDER_SLOT, 0)
+        val preset = intent.getStringExtra(ReminderContract.EXTRA_SNOOZE_PRESET)
+            ?.let { raw -> SnoozePreset.entries.firstOrNull { it.name == raw } }
+            ?: SnoozePreset.TEN_MINUTES
+        val triggerAt = ReminderSchedule.snoozeTarget(preset)
 
         alarmScheduler.scheduleSnooze(
             taskId = taskId,
-            triggerAt = System.currentTimeMillis() + ReminderContract.SNOOZE_DELAY_MS,
+            triggerAt = triggerAt,
             title = title,
             text = text,
+            slot = slot,
         )
     }
 }

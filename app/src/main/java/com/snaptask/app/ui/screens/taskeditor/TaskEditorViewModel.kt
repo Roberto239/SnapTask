@@ -16,19 +16,26 @@ import com.snaptask.app.data.local.TaskEntity
 import com.snaptask.app.data.local.TaskWithCategory
 import com.snaptask.app.domain.DateUtils
 import com.snaptask.app.domain.RecurrenceUnit
+import com.snaptask.app.domain.ReminderOffsets
+import com.snaptask.app.domain.ReminderSchedule
 import com.snaptask.app.domain.TaskPriority
 import com.snaptask.app.domain.TaskTitleValidator
 import com.snaptask.app.ocr.OcrEngine
+import com.snaptask.app.ui.util.formatDateWithYear
 import com.snaptask.app.vlm.EventExtraction
 import com.snaptask.app.vlm.ExtractionContext
 import com.snaptask.app.vlm.SpokenTextNormalizer
 import com.snaptask.app.vlm.VlmEngine
+import com.snaptask.app.vlm.VoiceEditCommand
+import com.snaptask.app.vlm.VoiceEditParser
 import com.snaptask.app.voice.VoskSpeechRecognizer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -42,6 +49,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+const val EDITOR_ACTION_VOICE = "voice"
+const val EDITOR_ACTION_PHOTO = "photo"
 
 data class ChecklistDraft(
     val id: Long = 0,
@@ -74,6 +84,7 @@ data class TaskEditorUiState(
     val dueDate: LocalDate? = null,
     val dueTime: LocalTime = LocalTime.of(9, 0),
     val recurrence: RecurrenceUnit = RecurrenceUnit.NONE,
+    val reminderOffsets: Set<Int> = emptySet(),
     val checklist: List<ChecklistDraft> = emptyList(),
     val categories: List<CategoryEntity> = emptyList(),
     val photoPath: String? = null,
@@ -89,6 +100,8 @@ data class TaskEditorUiState(
     val voicePhase: VoicePhase = VoicePhase.IDLE,
     val voiceText: String = "",
     val voiceError: String? = null,
+    val voiceNotice: String? = null,
+    val autoStartAction: String? = null,
     val adaptiveHint: String? = null,
     val titleError: String? = null,
     val errorMessage: String? = null,
@@ -114,6 +127,11 @@ class TaskEditorViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val taskId: Long = savedStateHandle.get<Long>("taskId") ?: 0L
+    // Одноразовый запуск из App Shortcuts: сразу очищаем аргумент, чтобы после
+    // восстановления процесса голос/камера не открылись повторно.
+    private val launchAction: String = savedStateHandle.get<String>("action").orEmpty().also { action ->
+        if (action.isNotEmpty()) savedStateHandle["action"] = ""
+    }
 
     private val _state = MutableStateFlow(TaskEditorUiState(isNew = taskId == 0L))
     val state: StateFlow<TaskEditorUiState> = _state.asStateFlow()
@@ -137,7 +155,14 @@ class TaskEditorViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 if (taskId == 0L) {
-                    _state.update { it.copy(isLoading = false) }
+                    _state.update {
+                        it.copy(
+                            isLoading = false,
+                            autoStartAction = launchAction.takeIf { action ->
+                                action == EDITOR_ACTION_VOICE || action == EDITOR_ACTION_PHOTO
+                            },
+                        )
+                    }
                     applyAdaptiveDefaults()
                     return@launch
                 }
@@ -167,6 +192,7 @@ class TaskEditorViewModel @Inject constructor(
                         dueDate = due?.toLocalDate(),
                         dueTime = due?.toLocalTime() ?: LocalTime.of(9, 0),
                         recurrence = RecurrenceUnit.fromValue(task.task.recurrenceUnit),
+                        reminderOffsets = ReminderOffsets.parse(task.task.reminderOffsets),
                         checklist = checklist.map { item ->
                             ChecklistDraft(id = item.id, text = item.text, isDone = item.isDone)
                         },
@@ -316,11 +342,35 @@ class TaskEditorViewModel @Inject constructor(
 
     private suspend fun processVoiceText(session: Int, text: String) {
         try {
+            val today = LocalDate.now()
+            val current = _state.value
+            // Команды редактирования понимаем только для уже заполненной задачи,
+            // чтобы «напомни завтра в 10 позвонить маме» в пустой форме не осталось
+            // без названия.
+            val hasContent = current.title.isNotBlank() ||
+                (!current.isNew && (current.dueDate != null || current.notes.isNotBlank()))
+            if (hasContent) {
+                val command = VoiceEditParser.parse(text, today)
+                if (command != null && command.hasChanges) {
+                    if (session != voiceSession) return
+                    _state.update { state ->
+                        val (updated, notice) = applyVoiceEdit(state, command, today)
+                        updated.copy(
+                            showVoiceSheet = false,
+                            voicePhase = VoicePhase.IDLE,
+                            voiceText = "",
+                            voiceError = null,
+                            voiceNotice = notice,
+                        )
+                    }
+                    return
+                }
+            }
             val result = vlmEngine.extractEvent(
                 ocrText = text,
                 context = ExtractionContext(
                     categories = _state.value.categories.map { it.name },
-                    today = LocalDate.now(),
+                    today = today,
                 ),
             )
             if (session != voiceSession) return
@@ -330,6 +380,7 @@ class TaskEditorViewModel @Inject constructor(
                     voicePhase = VoicePhase.IDLE,
                     voiceText = "",
                     voiceError = null,
+                    voiceNotice = null,
                 )
             }
         } catch (e: CancellationException) {
@@ -364,7 +415,115 @@ class TaskEditorViewModel @Inject constructor(
     }
 
     fun setRecurrence(recurrence: RecurrenceUnit) {
-        _state.update { it.copy(recurrence = recurrence) }
+        _state.update { current ->
+            val date = current.dueDate ?: defaultAnchorDate(recurrence)
+            val adjusted = if (recurrence == RecurrenceUnit.WEEKDAYS && date != null &&
+                isWeekend(date.dayOfWeek)
+            ) {
+                ReminderSchedule.firstWeekdayOnOrAfter(date)
+            } else {
+                date
+            }
+            current.copy(recurrence = recurrence, dueDate = adjusted)
+        }
+    }
+
+    private fun isWeekend(day: DayOfWeek): Boolean =
+        day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY
+
+    /** Включает или выключает дополнительное напоминание за [minutes] минут до срока. */
+    fun toggleReminderOffset(minutes: Int) {
+        if (minutes !in 1..ReminderOffsets.MAX_OFFSET_MINUTES) return
+        _state.update { current ->
+            val updated = if (minutes in current.reminderOffsets) {
+                current.reminderOffsets - minutes
+            } else {
+                current.reminderOffsets + minutes
+            }
+            current.copy(reminderOffsets = updated)
+        }
+    }
+
+    fun consumeAutoStartAction() {
+        _state.update { if (it.autoStartAction == null) it else it.copy(autoStartAction = null) }
+    }
+
+    private fun defaultAnchorDate(recurrence: RecurrenceUnit): LocalDate? = when (recurrence) {
+        RecurrenceUnit.NONE -> null
+        RecurrenceUnit.WEEKDAYS -> ReminderSchedule.firstWeekdayOnOrAfter(LocalDate.now())
+        else -> LocalDate.now()
+    }
+
+    private fun applyVoiceEdit(
+        state: TaskEditorUiState,
+        command: VoiceEditCommand,
+        today: LocalDate,
+    ): Pair<TaskEditorUiState, String> {
+        val changes = ArrayList<String>()
+        var date = command.date ?: state.dueDate
+        val time = command.time ?: state.dueTime
+        var recurrence = state.recurrence
+
+        command.recurrence?.let {
+            recurrence = it
+            changes += "повторение: ${it.label}"
+        }
+        if (command.clearRecurrence) {
+            recurrence = RecurrenceUnit.NONE
+            changes += "повторение убрано"
+        }
+        if (command.date != null) {
+            changes += "дата: ${formatDateWithYear(command.date)}"
+        }
+        if (command.recurrence != null && date == null) {
+            date = when (command.recurrence) {
+                RecurrenceUnit.WEEKDAYS -> ReminderSchedule.firstWeekdayOnOrAfter(today)
+                else -> today
+            }
+            changes += "дата: ${formatDateWithYear(date)}"
+        }
+        if (command.time != null && date == null) {
+            date = today
+            changes += "дата: ${formatDateWithYear(today)}"
+        }
+        if (date != null && recurrence == RecurrenceUnit.WEEKDAYS && isWeekend(date.dayOfWeek)) {
+            date = ReminderSchedule.firstWeekdayOnOrAfter(date)
+        }
+        if (command.time != null) {
+            changes += "время: ${command.time.format(TIME_FORMAT)}"
+        }
+
+        var offsets = state.reminderOffsets
+        command.addOffsetMinutes?.let { minutes ->
+            offsets = offsets + minutes
+            changes += "напоминание ${ReminderOffsets.labelLower(minutes)} до срока"
+        }
+        command.removeOffsetMinutes?.let { minutes ->
+            offsets = offsets - minutes
+            changes += "убрано напоминание ${ReminderOffsets.labelLower(minutes)} до срока"
+        }
+        if (command.clearOffsets) {
+            offsets = emptySet()
+            changes += "дополнительные напоминания убраны"
+        }
+
+        val title = command.title?.take(TaskTitleValidator.MAX_LENGTH) ?: state.title
+        command.title?.let { changes += "название: $title" }
+
+        val updated = state.copy(
+            title = title,
+            dueDate = date,
+            dueTime = time,
+            recurrence = recurrence,
+            reminderOffsets = offsets,
+            titleError = null,
+        )
+        val notice = if (changes.isEmpty()) {
+            "Голосовая команда не изменила задачу"
+        } else {
+            "Голосом: " + changes.joinToString(", ")
+        }
+        return updated to notice
     }
 
     fun addChecklistItem() {
@@ -767,6 +926,7 @@ class TaskEditorViewModel @Inject constructor(
                     updatedAt = System.currentTimeMillis(),
                     recognizedText = current.recognizedText,
                     recurrenceUnit = current.recurrence.value,
+                    reminderOffsets = ReminderOffsets.format(current.reminderOffsets),
                 )
 
                 val checklist = current.checklist
@@ -830,5 +990,6 @@ class TaskEditorViewModel @Inject constructor(
 
     private companion object {
         const val TAG = "SnapTaskEditor"
+        val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     }
 }
