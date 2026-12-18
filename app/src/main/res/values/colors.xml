@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="snaptask_background">#11141D</color>
+    <color name="snaptask_surface">#202534</color>
+    <color name="snaptask_blue">#326BE6</color>
+</resources>

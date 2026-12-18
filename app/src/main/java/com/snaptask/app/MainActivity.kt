@@ -1,0 +1,111 @@
+package com.snaptask.app
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.snaptask.app.data.ShareDraft
+import com.snaptask.app.data.ShareDraftStore
+import com.snaptask.app.notifications.ReminderContract
+import com.snaptask.app.ui.AppViewModel
+import com.snaptask.app.ui.navigation.SnapTaskRoot
+import com.snaptask.app.ui.theme.SnapTaskTheme
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var shareDraftStore: ShareDraftStore
+
+    private val pendingTaskId = MutableStateFlow<Long?>(null)
+    private val openSharedToken = MutableStateFlow(0)
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        if (savedInstanceState == null) {
+            if (!handleShareIntent(intent)) {
+                pendingTaskId.value = intent.taskIdExtra()
+            }
+        }
+
+        setContent {
+            val appViewModel: AppViewModel = hiltViewModel()
+            val themeMode by appViewModel.themeMode.collectAsStateWithLifecycle()
+            val openTaskId by pendingTaskId.collectAsStateWithLifecycle()
+            val sharedToken by openSharedToken.collectAsStateWithLifecycle()
+
+            SnapTaskTheme(themeMode = themeMode) {
+                SnapTaskRoot(
+                    openTaskId = openTaskId,
+                    onTaskOpened = {
+                        pendingTaskId.value = null
+                        intent.removeExtra(ReminderContract.EXTRA_TASK_ID)
+                    },
+                    openSharedToken = sharedToken,
+                    onSharedOpened = {
+                        if (intent.action == Intent.ACTION_SEND) {
+                            intent.action = null
+                        }
+                    },
+                )
+            }
+        }
+
+        requestNotificationPermissionIfNeeded()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!handleShareIntent(intent)) {
+            intent.taskIdExtra()?.let { pendingTaskId.value = it }
+        }
+    }
+
+    private fun handleShareIntent(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_SEND) return false
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        @Suppress("DEPRECATION")
+        val extraStream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val stream = extraStream
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        if (text.isNullOrBlank() && stream == null) return false
+
+        shareDraftStore.publish(ShareDraft(text = text, imageUri = stream?.toString()))
+        openSharedToken.value += 1
+        return true
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun Intent?.taskIdExtra(): Long? =
+        this?.getLongExtra(ReminderContract.EXTRA_TASK_ID, 0L)?.takeIf { it != 0L }
+}
