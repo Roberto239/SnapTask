@@ -28,7 +28,7 @@ import com.snaptask.app.vlm.SpokenTextNormalizer
 import com.snaptask.app.vlm.VlmEngine
 import com.snaptask.app.vlm.VoiceEditCommand
 import com.snaptask.app.vlm.VoiceEditParser
-import com.snaptask.app.voice.VoskSpeechRecognizer
+import com.snaptask.app.voice.GigaAmSpeechRecognizer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import java.time.DayOfWeek
@@ -74,6 +74,9 @@ data class ExtractedEventDraft(
 
 enum class VoicePhase { IDLE, LOADING, LISTENING, PROCESSING }
 
+/** Куда попадёт распознанный текст: в разбор задачи или в поле «Описание». */
+enum class VoiceTarget { TASK, DESCRIPTION }
+
 data class TaskEditorUiState(
     val isNew: Boolean = true,
     val isLoading: Boolean = true,
@@ -97,6 +100,7 @@ data class TaskEditorUiState(
     val isAnalyzingPhoto: Boolean = false,
     val aiError: String? = null,
     val showVoiceSheet: Boolean = false,
+    val voiceTarget: VoiceTarget = VoiceTarget.TASK,
     val voicePhase: VoicePhase = VoicePhase.IDLE,
     val voiceText: String = "",
     val voiceError: String? = null,
@@ -123,7 +127,7 @@ class TaskEditorViewModel @Inject constructor(
     private val ocrEngine: OcrEngine,
     private val vlmEngine: VlmEngine,
     private val shareDraftStore: ShareDraftStore,
-    private val speechRecognizer: VoskSpeechRecognizer,
+    private val speechRecognizer: GigaAmSpeechRecognizer,
 ) : ViewModel() {
 
     private val taskId: Long = savedStateHandle.get<Long>("taskId") ?: 0L
@@ -232,17 +236,23 @@ class TaskEditorViewModel @Inject constructor(
         }
     }
 
-    /** Запускает офлайн-распознавание Vosk и затем гибридный разбор сказанного. */
-    fun startVoiceInput() {
+    /**
+     * Запускает офлайн-распознавание GigaAM и затем гибридный разбор сказанного.
+     * При [VoiceTarget.DESCRIPTION] распознанный текст дописывается в «Описание»
+     * (или применяется команда вроде «очисти описание») без разбора задачи.
+     */
+    fun startVoiceInput(target: VoiceTarget = VoiceTarget.TASK) {
         if (_state.value.voicePhase != VoicePhase.IDLE || voiceJob?.isActive == true) return
         if (!speechRecognizer.hasPermission()) {
             onVoicePermissionDenied()
             return
         }
+        Log.i(TAG, "Voice input start target=$target")
         val session = ++voiceSession
         _state.update {
             it.copy(
                 showVoiceSheet = true,
+                voiceTarget = target,
                 voicePhase = VoicePhase.LOADING,
                 voiceText = "",
                 voiceError = null,
@@ -263,12 +273,27 @@ class TaskEditorViewModel @Inject constructor(
                         }
                     },
                     onPartial = { partial ->
-                        if (session == voiceSession) {
+                        if (session == voiceSession && partial.isNotBlank()) {
                             _state.update { state ->
                                 if (state.voicePhase == VoicePhase.LOADING ||
                                     state.voicePhase == VoicePhase.LISTENING
                                 ) {
                                     state.copy(voicePhase = VoicePhase.LISTENING, voiceText = partial)
+                                } else {
+                                    state
+                                }
+                            }
+                        }
+                    },
+                    onDecoding = {
+                        if (session == voiceSession) {
+                            _state.update { state ->
+                                if (state.voicePhase == VoicePhase.LISTENING) {
+                                    state.copy(
+                                        voicePhase = VoicePhase.PROCESSING,
+                                        voiceText = "",
+                                        voiceError = null,
+                                    )
                                 } else {
                                     state
                                 }
@@ -296,7 +321,7 @@ class TaskEditorViewModel @Inject constructor(
                         voiceError = null,
                     )
                 }
-                processVoiceText(session, normalized)
+                processVoiceText(session, normalized, target)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -315,7 +340,7 @@ class TaskEditorViewModel @Inject constructor(
         }
     }
 
-    /** Ручная остановка записи: Vosk финализирует уже произнесённую фразу. */
+    /** Ручная остановка записи: уже сказанное сразу уходит на распознавание. */
     fun stopVoiceInput() {
         when (_state.value.voicePhase) {
             VoicePhase.LISTENING -> speechRecognizer.stop()
@@ -333,6 +358,7 @@ class TaskEditorViewModel @Inject constructor(
         _state.update {
             it.copy(
                 showVoiceSheet = false,
+                voiceTarget = VoiceTarget.TASK,
                 voicePhase = VoicePhase.IDLE,
                 voiceText = "",
                 voiceError = null,
@@ -340,31 +366,60 @@ class TaskEditorViewModel @Inject constructor(
         }
     }
 
-    private suspend fun processVoiceText(session: Int, text: String) {
+    private suspend fun processVoiceText(
+        session: Int,
+        text: String,
+        target: VoiceTarget = VoiceTarget.TASK,
+    ) {
         try {
             val today = LocalDate.now()
             val current = _state.value
+            val command = VoiceEditParser.parse(text, today)
+            Log.i(TAG, "Voice input text target=$target: «$text»")
+
+            // Микрофон у поля «Описание»: распознанный текст сразу дописывается
+            // в описание; команды «очисти описание» / «измени описание на…»
+            // тоже понимаем. Задачу при этом не разбираем.
+            if (target == VoiceTarget.DESCRIPTION) {
+                if (session != voiceSession) return
+                _state.update { state ->
+                    val (next, notice) = if (command != null && command.hasDescriptionChanges) {
+                        applyVoiceEdit(state, command, today)
+                    } else {
+                        state.copy(notes = appendDescription(state.notes, text)) to
+                            "Голосом добавлено в описание"
+                    }
+                    next.copy(
+                        showVoiceSheet = false,
+                        voiceTarget = VoiceTarget.TASK,
+                        voicePhase = VoicePhase.IDLE,
+                        voiceText = "",
+                        voiceError = null,
+                        voiceNotice = notice,
+                    )
+                }
+                return
+            }
+
             // Команды редактирования понимаем только для уже заполненной задачи,
             // чтобы «напомни завтра в 10 позвонить маме» в пустой форме не осталось
-            // без названия.
+            // без названия. Команды про описание работают и в пустой форме.
             val hasContent = current.title.isNotBlank() ||
                 (!current.isNew && (current.dueDate != null || current.notes.isNotBlank()))
-            if (hasContent) {
-                val command = VoiceEditParser.parse(text, today)
-                if (command != null && command.hasChanges) {
-                    if (session != voiceSession) return
-                    _state.update { state ->
-                        val (updated, notice) = applyVoiceEdit(state, command, today)
-                        updated.copy(
-                            showVoiceSheet = false,
-                            voicePhase = VoicePhase.IDLE,
-                            voiceText = "",
-                            voiceError = null,
-                            voiceNotice = notice,
-                        )
-                    }
-                    return
+            if (command != null && command.hasChanges && (hasContent || command.hasDescriptionChanges)) {
+                if (session != voiceSession) return
+                _state.update { state ->
+                    val (updated, notice) = applyVoiceEdit(state, command, today)
+                    updated.copy(
+                        showVoiceSheet = false,
+                        voiceTarget = VoiceTarget.TASK,
+                        voicePhase = VoicePhase.IDLE,
+                        voiceText = "",
+                        voiceError = null,
+                        voiceNotice = notice,
+                    )
                 }
+                return
             }
             val result = vlmEngine.extractEvent(
                 ocrText = text,
@@ -377,6 +432,7 @@ class TaskEditorViewModel @Inject constructor(
             _state.update { state ->
                 applyExtraction(state, result, source = "голос").copy(
                     showVoiceSheet = false,
+                    voiceTarget = VoiceTarget.TASK,
                     voicePhase = VoicePhase.IDLE,
                     voiceText = "",
                     voiceError = null,
@@ -510,8 +566,23 @@ class TaskEditorViewModel @Inject constructor(
         val title = command.title?.take(TaskTitleValidator.MAX_LENGTH) ?: state.title
         command.title?.let { changes += "название: $title" }
 
+        var notes = state.notes.take(MAX_NOTES_LENGTH)
+        command.description?.let { value ->
+            notes = value.take(MAX_NOTES_LENGTH)
+            changes += if (notes.isBlank()) "описание очищено" else "описание изменено"
+        }
+        command.appendDescription?.let { addition ->
+            notes = appendDescription(notes, addition).take(MAX_NOTES_LENGTH)
+            changes += "описание дополнено"
+        }
+        if (command.clearDescription && notes.isNotBlank()) {
+            notes = ""
+            changes += "описание очищено"
+        }
+
         val updated = state.copy(
             title = title,
+            notes = notes,
             dueDate = date,
             dueTime = time,
             recurrence = recurrence,
@@ -783,7 +854,7 @@ class TaskEditorViewModel @Inject constructor(
         return state.copy(
             aiEvent = draft,
             title = result.title.ifBlank { state.title },
-            notes = result.description.ifBlank { state.notes },
+            notes = mergeDescription(state.notes, result.description),
             dueDate = result.date ?: state.dueDate,
             dueTime = result.time ?: state.dueTime,
             categoryId = categoryId,
@@ -792,6 +863,24 @@ class TaskEditorViewModel @Inject constructor(
             checklist = checklist,
             titleError = null,
         )
+    }
+
+    /** Дописывает текст в описание с новой строки, не теряя уже введённое. */
+    private fun appendDescription(existing: String, addition: String): String {
+        val extra = addition.trim()
+        if (extra.isEmpty()) return existing
+        val current = existing.trimEnd()
+        return if (current.isBlank()) extra else "$current\n$extra"
+    }
+
+    /** Описание из фото/голоса дополняет уже заполненное поле, а не затирает его. */
+    private fun mergeDescription(existing: String, addition: String): String {
+        val extra = addition.trim()
+        if (extra.isEmpty()) return existing
+        val current = existing.trimEnd()
+        if (current.isBlank()) return extra
+        if (current.contains(extra, ignoreCase = true)) return existing
+        return "$current\n$extra"
     }
 
     private fun mergeChecklist(
@@ -990,6 +1079,7 @@ class TaskEditorViewModel @Inject constructor(
 
     private companion object {
         const val TAG = "SnapTaskEditor"
+        const val MAX_NOTES_LENGTH = 4000
         val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     }
 }

@@ -20,4 +20,7 @@ data class OcrResult(
 
 interface OcrEngine {
     suspend fun recognize(imagePath: String): OcrResult
+
+    /** Неблокирующая выгрузка ONNX-сессий из памяти (idle/trim). */
+    fun release(reason: String) = Unit
 }

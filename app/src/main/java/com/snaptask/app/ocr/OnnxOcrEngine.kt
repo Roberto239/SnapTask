@@ -12,6 +12,9 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import com.snaptask.app.data.PhotoStorage
+import com.snaptask.app.di.ApplicationScope
+import com.snaptask.app.domain.IdleModelUnloader
+import com.snaptask.app.domain.ModelMemory
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -21,7 +24,9 @@ import javax.inject.Singleton
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,24 +34,60 @@ import kotlinx.coroutines.withContext
 /**
  * Офлайн-OCR на PaddleOCR PP-OCRv6 Mobile:
  * детектор текста + компактный кириллический распознаватель в ONNX Runtime.
+ * ONNX-сессии OCR и PARSeq-S освобождаются после простоя и при нехватке памяти.
  */
 @Singleton
 class OnnxOcrEngine @Inject constructor(
     @ApplicationContext private val context: Context,
     private val parseqEngine: ParseqEngine,
+    @ApplicationScope private val scope: CoroutineScope,
 ) : OcrEngine {
 
     private val mutex = Mutex()
 
     private val environment: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
 
-    private val detSession: OrtSession by lazy {
-        createSession("ocr/det.onnx")
+    @Volatile
+    private var detSession: OrtSession? = null
+
+    @Volatile
+    private var recSession: OrtSession? = null
+
+    private val unloader = IdleModelUnloader(scope, ModelMemory.IDLE_TIMEOUT_MS) { token, forced ->
+        if (!forced) Log.i(TAG, "OCR sessions idle for ${ModelMemory.IDLE_TIMEOUT_MS / 1000}s")
+        requestRelease(token, forced)
     }
 
-    private val recSession: OrtSession by lazy {
-        createSession("ocr/rec_cyrillic.onnx")
+    override fun release(reason: String) {
+        Log.i(TAG, "Release OCR sessions requested ($reason)")
+        unloader.releaseNow()
     }
+
+    private fun requestRelease(token: Long, forced: Boolean) {
+        scope.launch {
+            mutex.withLock {
+                if (!forced && !unloader.isCurrent(token)) return@withLock
+                closeSessionsLocked()
+            }
+        }
+    }
+
+    private fun closeSessionsLocked() {
+        unloader.cancel()
+        val hadSessions = detSession != null || recSession != null
+        detSession?.let { runCatching { it.close() } }
+        recSession?.let { runCatching { it.close() } }
+        detSession = null
+        recSession = null
+        if (hadSessions) Log.i(TAG, "OCR sessions released")
+        parseqEngine.closeSessions()
+    }
+
+    private fun ensureDetector(): OrtSession =
+        detSession ?: createSession("ocr/det.onnx").also { detSession = it }
+
+    private fun ensureRecognizer(): OrtSession =
+        recSession ?: createSession("ocr/rec_cyrillic.onnx").also { recSession = it }
 
     private val dictionary: List<String> by lazy {
         val chars = context.assets.open("ocr/dict.txt")
@@ -60,11 +101,21 @@ class OnnxOcrEngine @Inject constructor(
 
     override suspend fun recognize(imagePath: String): OcrResult = withContext(Dispatchers.Default) {
         mutex.withLock {
+            unloader.cancel()
+            try {
+                recognizeLocked(imagePath)
+            } finally {
+                if (detSession != null || recSession != null) unloader.touch()
+            }
+        }
+    }
+
+    private fun recognizeLocked(imagePath: String): OcrResult {
             val started = System.currentTimeMillis()
             val bitmap = PhotoStorage.decodePhoto(imagePath, MAX_IMAGE_SIDE)
-                ?: return@withLock OcrResult.EMPTY
+                ?: return OcrResult.EMPTY
 
-            try {
+            return try {
                 val detInput = buildDetectorInput(bitmap)
                 val probability = runDetector(detInput)
                 val modelBoxes = DbDetector.findBoxes(
@@ -77,7 +128,7 @@ class OnnxOcrEngine @Inject constructor(
                     "Detect source=${bitmap.width}x${bitmap.height} boxes=${modelBoxes.size}",
                 )
                 if (modelBoxes.isEmpty()) {
-                    return@withLock OcrResult(
+                    return OcrResult(
                         text = "",
                         lines = emptyList(),
                         confidence = 0f,
@@ -132,7 +183,6 @@ class OnnxOcrEngine @Inject constructor(
             } finally {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
-        }
     }
 
     private fun createSession(assetPath: String): OrtSession {
@@ -195,7 +245,7 @@ class OnnxOcrEngine @Inject constructor(
     private fun runDetector(input: DetectorInput): Array<FloatArray> {
         val shape = longArrayOf(1, 3, input.height.toLong(), input.width.toLong())
         OnnxTensor.createTensor(environment, directFloats(input.data), shape).use { tensor ->
-            detSession.run(mapOf("x" to tensor)).use { result ->
+            ensureDetector().run(mapOf("x" to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
                 val value = result.get(0).value as Array<Array<Array<FloatArray>>>
                 return Array(input.height) { y ->
@@ -250,7 +300,7 @@ class OnnxOcrEngine @Inject constructor(
 
         val shape = longArrayOf(1, 3, targetHeight.toLong(), targetWidth.toLong())
         OnnxTensor.createTensor(environment, directFloats(data), shape).use { tensor ->
-            recSession.run(mapOf("x" to tensor)).use { result ->
+            ensureRecognizer().run(mapOf("x" to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
                 val output = result.get(0).value as Array<Array<FloatArray>>
                 if (output.isEmpty()) return null

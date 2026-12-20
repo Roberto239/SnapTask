@@ -8,7 +8,8 @@ import java.time.LocalTime
 /**
  * Офлайн-разбор голосовых команд редактирования уже заполненной задачи:
  * «перенеси на завтра в 10», «напомни в 18:00», «повторяй по будням»,
- * «напомни за час до», «переименуй в …».
+ * «напомни за час до», «переименуй в …», «добавь в описание …»,
+ * «измени описание на …», «очисти описание».
  *
  * Парсер работает по нормализованному [SpokenTextNormalizer] тексту и не
  * зависит от Android. Если фраза не похожа на команду, возвращает null —
@@ -23,18 +24,58 @@ data class VoiceEditCommand(
     val removeOffsetMinutes: Int? = null,
     val clearOffsets: Boolean = false,
     val title: String? = null,
+    /** Полная замена описания («измени описание на …»). */
+    val description: String? = null,
+    /** Дописать текст в описание («добавь в описание …»). */
+    val appendDescription: String? = null,
+    /** Очистить описание («очисти описание»). */
+    val clearDescription: Boolean = false,
 ) {
     val hasChanges: Boolean
         get() = date != null || time != null || recurrence != null || clearRecurrence ||
             addOffsetMinutes != null || removeOffsetMinutes != null || clearOffsets ||
-            !title.isNullOrBlank()
+            !title.isNullOrBlank() || hasDescriptionChanges
+
+    val hasDescriptionChanges: Boolean
+        get() = description != null || !appendDescription.isNullOrBlank() || clearDescription
 }
 
 object VoiceEditParser {
 
+    private const val DESCRIPTION_NOUN =
+        "(?:описани[а-яё]*|заметк[а-яё]*|заметок|комментари[а-яё]*|примечани[а-яё]*)"
+    private const val DESCRIPTION_TAIL = "\\s*[.!?…]*\\s*$"
+
     private val RENAME = Regex(
         "(?iu)^\\s*(?:переименуй|переименовать|назови|измени\\s+название|поменяй\\s+название)" +
             "(?:\\s+(?:задачу|её|ее))?(?:\\s+(?:в|на))?\\s+(.+?)\\s*[.!?]?\\s*$",
+    )
+    private val CLEAR_DESCRIPTION = Regex(
+        "(?iu)^\\s*(?:очисти|очистить|удали|удалить|убери|убрать|сотри|стереть|сбрось|сбросить)" +
+            "(?:\\s+(?:пожалуйста|мне))?\\s+(?:вс[её]\\s+|все\\s+|полностью\\s+)?$DESCRIPTION_NOUN" +
+            "(?:\\s+(?:полностью|целиком|вообще))?$DESCRIPTION_TAIL",
+    )
+    private val SET_DESCRIPTION = Regex(
+        "(?iu)^\\s*(?:измени|изменить|поменяй|поменять|замени|заменить|перепиши|переписать|" +
+            "установи|установить|обнови|обновить)(?:\\s+(?:пожалуйста|мне))?\\s+$DESCRIPTION_NOUN" +
+            "(?:(?:\\s+(?:(?:на|как)\\s+)?)|(?:\\s*[:—–-]\\s*))(.+?)$DESCRIPTION_TAIL",
+    )
+    private val APPEND_DESCRIPTION_AFTER_VERB = Regex(
+        "(?iu)^\\s*(?:добавь|добавить|допиши|дописать|запиши|записать|внеси|внести|впиши|вписать|" +
+            "припиши|приписать|дополни|дополнить|сохрани|сохранить|напиши|написать|укажи|указать)" +
+            "(?:\\s+(?:пожалуйста|мне))?\\s+(?:в|во)\\s+(?:мо[её]\\s+|новое\\s+)?$DESCRIPTION_NOUN" +
+            "\\s*(?:[:—–-]\\s*)?(.+?)$DESCRIPTION_TAIL",
+    )
+    private val APPEND_DESCRIPTION_BEFORE_NOUN = Regex(
+        "(?iu)^\\s*(?:добавь|добавить|допиши|дописать|запиши|записать|внеси|внести|впиши|вписать|" +
+            "припиши|приписать)(?:\\s+(?:пожалуйста|мне))?\\s+(.+?)\\s+(?:в|во)\\s+(?:мо[её]\\s+|новое\\s+)?" +
+            "$DESCRIPTION_NOUN$DESCRIPTION_TAIL",
+    )
+    private val APPEND_DESCRIPTION_NOUN_FIRST = Regex(
+        "(?iu)^\\s*(?:в|во)\\s+(?:мо[её]\\s+|новое\\s+)?$DESCRIPTION_NOUN\\s+" +
+            "(?:добавь|добавить|допиши|дописать|запиши|записать|внеси|внести|впиши|вписать|" +
+            "припиши|приписать|напиши|написать|укажи|указать)(?:\\s+(?:пожалуйста|мне))?\\s+" +
+            "(.+?)$DESCRIPTION_TAIL",
     )
     private val CLEAR_RECURRENCE = Regex(
         "(?iu)(?:(?:убери|удали|отмени|сними|выключи)\\s+(?:вс[её]\\s+)?повторени[а-яё]*|" +
@@ -88,6 +129,26 @@ object VoiceEditParser {
                 .trim('"', '«', '»', '\'', '.', '!', '?', ',')
                 .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
             if (title.isNotBlank()) return VoiceEditCommand(title = title)
+        }
+
+        if (CLEAR_DESCRIPTION.matchEntire(raw) != null) {
+            return VoiceEditCommand(clearDescription = true)
+        }
+        SET_DESCRIPTION.matchEntire(raw)?.let { match ->
+            val value = cleanDescription(match.groupValues[1])
+            if (value.isNotBlank()) return VoiceEditCommand(description = value)
+        }
+        APPEND_DESCRIPTION_AFTER_VERB.matchEntire(raw)?.let { match ->
+            val value = cleanDescription(match.groupValues[1])
+            if (value.isNotBlank()) return VoiceEditCommand(appendDescription = value)
+        }
+        APPEND_DESCRIPTION_BEFORE_NOUN.matchEntire(raw)?.let { match ->
+            val value = cleanDescription(match.groupValues[1])
+            if (value.isNotBlank()) return VoiceEditCommand(appendDescription = value)
+        }
+        APPEND_DESCRIPTION_NOUN_FIRST.matchEntire(raw)?.let { match ->
+            val value = cleanDescription(match.groupValues[1])
+            if (value.isNotBlank()) return VoiceEditCommand(appendDescription = value)
         }
 
         var working = raw
@@ -163,6 +224,16 @@ object VoiceEditParser {
             return null
         }
         return command
+    }
+
+    private fun cleanDescription(raw: String): String {
+        val cleaned = raw.trim()
+            .trim('"', '«', '»', '\'', ' ')
+            .trimStart(':', '—', '–', '-', ',', '.', ' ')
+            .replace(Regex("[\\s.!?…,;:]+$"), "")
+            .trim()
+        if (cleaned.isBlank()) return ""
+        return cleaned.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
     }
 
     private fun offsetMinutes(match: MatchResult): Int? {

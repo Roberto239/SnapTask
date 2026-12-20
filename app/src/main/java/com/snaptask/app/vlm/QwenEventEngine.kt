@@ -5,6 +5,9 @@ import android.util.Log
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import com.snaptask.app.di.ApplicationScope
+import com.snaptask.app.domain.IdleModelUnloader
+import com.snaptask.app.domain.ModelMemory
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.nio.ByteBuffer
@@ -15,7 +18,9 @@ import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,104 +29,174 @@ import kotlinx.coroutines.withContext
  * Офлайн-извлечение события из OCR-текста или голоса компактной языковой моделью
  * Qwen3-0.6B (int4 ONNX, декодер с KV-кэшем). Простые тексты разбираются
  * эвристикой, сложные — Qwen; результат в любом случае проверяет EventParser.
+ * Сессия выгружается из памяти после простоя и при нехватке памяти,
+ * затем пересоздаётся при необходимости.
  */
 @Singleton
 class QwenEventEngine @Inject constructor(
     @ApplicationContext private val context: Context,
+    @ApplicationScope private val scope: CoroutineScope,
 ) : VlmEngine {
 
     private val mutex = Mutex()
     private val environment: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
 
-    private val tokenizer: QwenTokenizer by lazy {
-        ensureModelFiles()
-        QwenTokenizer(
-            tokens = File(modelDir, "tokens.txt").readLines(Charsets.UTF_8),
-            mergeLines = File(modelDir, "merges.txt").readLines(Charsets.UTF_8),
-        )
-    }
+    @Volatile
+    private var tokenizer: QwenTokenizer? = null
 
-    private val decoder: OrtSession by lazy {
-        ensureModelFiles()
-        val file = File(modelDir, "model.onnx")
-        val options = OrtSession.SessionOptions().apply {
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setIntraOpNumThreads(4)
-            setInterOpNumThreads(1)
-        }
-        environment.createSession(file.absolutePath, options).also {
-            Log.i(TAG, "Loaded Qwen3-0.6B model from ${file.absolutePath}")
-        }
+    @Volatile
+    private var decoder: OrtSession? = null
+
+    private val unloader = IdleModelUnloader(scope, ModelMemory.IDLE_TIMEOUT_MS) { token, forced ->
+        if (!forced) Log.i(TAG, "Qwen model idle for ${ModelMemory.IDLE_TIMEOUT_MS / 1000}s")
+        requestRelease(token, forced)
     }
 
     override suspend fun extractEvent(
         ocrText: String,
         context: ExtractionContext,
     ): EventExtraction = withContext(Dispatchers.Default) {
+        var scheduleIdle = false
+        try {
+            mutex.withLock {
+                unloader.cancel()
+                try {
+                    extractLocked(ocrText, context)
+                } finally {
+                    scheduleIdle = decoder != null || tokenizer != null
+                }
+            }
+        } finally {
+            if (scheduleIdle) unloader.touch()
+        }
+    }
+
+    /** Немедленная (неблокирующая) выгрузка модели; безопасна для main thread. */
+    fun release(reason: String) {
+        Log.i(TAG, "Release Qwen model requested ($reason)")
+        unloader.releaseNow()
+    }
+
+    /** Останавливает ожидание и освобождает сессию, дождавшись текущего анализа. */
+    suspend fun unload(reason: String) {
+        unloader.cancel()
         mutex.withLock {
-            val started = System.currentTimeMillis()
-            if (ocrText.isBlank()) throw IllegalStateException("Нет текста для анализа")
+            if (decoder == null && tokenizer == null) return@withLock
+            Log.i(TAG, "Unloading Qwen model ($reason)")
+            closeLocked()
+        }
+    }
 
-            // Гибридный маршрут: простые заметки идут без загрузки Qwen.
-            if (!EventParser.shouldUseQwen(ocrText)) {
-                val parsed = EventParser.parse(
-                    rawText = "",
-                    ocrText = ocrText,
-                    today = context.today,
-                    categories = context.categories,
-                )
-                val duration = System.currentTimeMillis() - started
-                Log.i(TAG, "Route=heuristic in $duration ms (lines=${ocrText.lines().count { it.isNotBlank() }})")
-                return@withLock parsed.toExtraction(
-                    rawText = "",
-                    durationMs = duration,
-                    generatedTokens = 0,
-                    usedModel = false,
-                )
+    private fun requestRelease(token: Long, forced: Boolean) {
+        scope.launch {
+            mutex.withLock {
+                if (!forced && !unloader.isCurrent(token)) return@withLock
+                closeLocked()
             }
+        }
+    }
 
-            try {
-                ensureModelFiles()
-                val compact = OcrTextCompactor.compact(ocrText)
-                val promptIds = buildPromptIds(compact, context)
-                val (generated, rawText) = generate(promptIds)
-                val parsed = EventParser.parse(
-                    rawText = rawText,
-                    ocrText = ocrText,
-                    today = context.today,
-                    categories = context.categories,
-                    trustModelForShortNotes = true,
-                )
-                val duration = System.currentTimeMillis() - started
-                Log.i(
-                    TAG,
-                    "Route=Qwen in $duration ms (prompt=${promptIds.size} tokens, generated=${generated.size})",
-                )
-                parsed.toExtraction(
-                    rawText = rawText,
-                    durationMs = duration,
-                    generatedTokens = generated.size,
-                    usedModel = true,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Qwen failed, falling back to heuristic", e)
-                val parsed = EventParser.parse(
-                    rawText = "",
-                    ocrText = ocrText,
-                    today = context.today,
-                    categories = context.categories,
-                )
-                val duration = System.currentTimeMillis() - started
-                Log.i(TAG, "Route=heuristic-fallback in $duration ms")
-                parsed.toExtraction(
-                    rawText = "",
-                    durationMs = duration,
-                    generatedTokens = 0,
-                    usedModel = false,
-                )
-            }
+    private fun closeLocked() {
+        unloader.cancel()
+        val session = decoder
+        decoder = null
+        tokenizer = null
+        if (session != null) {
+            runCatching { session.close() }
+            Log.i(TAG, "Qwen model released")
+        }
+    }
+
+    /** Вызывается под mutex. Создаёт сессию и токенизатор при первом обращении. */
+    private fun ensureLoaded(): Pair<QwenTokenizer, OrtSession> {
+        val existing = tokenizer
+        val existingDecoder = decoder
+        if (existing != null && existingDecoder != null) return existing to existingDecoder
+        ensureModelFiles()
+        val loadedTokenizer = QwenTokenizer(
+            tokens = File(modelDir, "tokens.txt").readLines(Charsets.UTF_8),
+            mergeLines = File(modelDir, "merges.txt").readLines(Charsets.UTF_8),
+        )
+        val file = File(modelDir, "model.onnx")
+        val options = OrtSession.SessionOptions().apply {
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            setIntraOpNumThreads(4)
+            setInterOpNumThreads(1)
+        }
+        val session = environment.createSession(file.absolutePath, options).also {
+            Log.i(TAG, "Loaded Qwen3-0.6B model from ${file.absolutePath}")
+        }
+        tokenizer = loadedTokenizer
+        decoder = session
+        return loadedTokenizer to session
+    }
+
+    private suspend fun extractLocked(
+        ocrText: String,
+        context: ExtractionContext,
+    ): EventExtraction {
+        val started = System.currentTimeMillis()
+        if (ocrText.isBlank()) throw IllegalStateException("Нет текста для анализа")
+
+        // Гибридный маршрут: простые заметки идут без загрузки Qwen.
+        if (!EventParser.shouldUseQwen(ocrText)) {
+            val parsed = EventParser.parse(
+                rawText = "",
+                ocrText = ocrText,
+                today = context.today,
+                categories = context.categories,
+            )
+            val duration = System.currentTimeMillis() - started
+            Log.i(TAG, "Route=heuristic in $duration ms (lines=${ocrText.lines().count { it.isNotBlank() }})")
+            return parsed.toExtraction(
+                rawText = "",
+                durationMs = duration,
+                generatedTokens = 0,
+                usedModel = false,
+            )
+        }
+
+        try {
+            val (tok, dec) = ensureLoaded()
+            val compact = OcrTextCompactor.compact(ocrText)
+            val promptIds = buildPromptIds(compact, context, tok)
+            val (generated, rawText) = generate(promptIds, tok, dec)
+            val parsed = EventParser.parse(
+                rawText = rawText,
+                ocrText = ocrText,
+                today = context.today,
+                categories = context.categories,
+                trustModelForShortNotes = true,
+            )
+            val duration = System.currentTimeMillis() - started
+            Log.i(
+                TAG,
+                "Route=Qwen in $duration ms (prompt=${promptIds.size} tokens, generated=${generated.size})",
+            )
+            return parsed.toExtraction(
+                rawText = rawText,
+                durationMs = duration,
+                generatedTokens = generated.size,
+                usedModel = true,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Qwen failed, falling back to heuristic", e)
+            val parsed = EventParser.parse(
+                rawText = "",
+                ocrText = ocrText,
+                today = context.today,
+                categories = context.categories,
+            )
+            val duration = System.currentTimeMillis() - started
+            Log.i(TAG, "Route=heuristic-fallback in $duration ms")
+            return parsed.toExtraction(
+                rawText = "",
+                durationMs = duration,
+                generatedTokens = 0,
+                usedModel = false,
+            )
         }
     }
 
@@ -145,7 +220,11 @@ class QwenEventEngine @Inject constructor(
         usedModel = usedModel,
     )
 
-    private fun buildPromptIds(compactOcr: String, context: ExtractionContext): IntArray {
+    private fun buildPromptIds(
+        compactOcr: String,
+        context: ExtractionContext,
+        tokenizer: QwenTokenizer,
+    ): IntArray {
         val ids = ArrayList<Int>(400)
         ids += QwenTokenizer.IM_START
         tokenizer.encode("system\n${buildSystemPrompt(context)}").forEach { ids += it }
@@ -177,14 +256,15 @@ class QwenEventEngine @Inject constructor(
         return "Ты извлекаешь задачу или событие из текста. Используй только факты из текста, " +
             "не выдумывай. Ответь по-русски ровно 8 строками «Поле: значение» без пояснений и пустых строк.\n" +
             "Название: короткое понятное название задачи по смыслу\n" +
-            "Описание: детали (место, кабинет, что взять) или пусто\n" +
+            "Описание: детали одной строкой — место, адрес, кабинет, что взять, номер заказа. " +
+            "Не повторяй название, дату и время; если деталей нет — пусто\n" +
             "Дата: ДД.ММ.ГГГГ (сегодня $todayText, $weekday) или пусто\n" +
             "Время: ЧЧ:ММ или пусто\n" +
             "Категория: одна из [$categories] или пусто\n" +
             "Приоритет: Низкий, Обычный, Высокий, Срочный или пусто\n" +
             "Повторение: Нет, Ежедневно, Еженедельно, Ежемесячно, По будням, Каждые 2 недели, Ежегодно или пусто\n" +
-            "Чек-лист: пункты через «;» только если в тексте реальный список дел, иначе пусто\n" +
-            "Пример:\n" +
+            "Чек-лист: пункты через «;» только если в тексте реальный список дел или покупок, иначе пусто\n" +
+            "Пример 1:\n" +
             "Текст: завтра в 10 позвонить маме, срочно\n" +
             "Название: Позвонить маме\n" +
             "Описание: пусто\n" +
@@ -193,10 +273,24 @@ class QwenEventEngine @Inject constructor(
             "Категория: пусто\n" +
             "Приоритет: Срочный\n" +
             "Повторение: Нет\n" +
+            "Чек-лист: пусто\n" +
+            "Пример 2:\n" +
+            "Текст: завтра в 15:00 врач, кабинет 12, взять полис и паспорт\n" +
+            "Название: Приём у врача\n" +
+            "Описание: Кабинет 12, взять полис и паспорт\n" +
+            "Дата: $tomorrowText\n" +
+            "Время: 15:00\n" +
+            "Категория: пусто\n" +
+            "Приоритет: Обычный\n" +
+            "Повторение: Нет\n" +
             "Чек-лист: пусто"
     }
 
-    private fun generate(promptIds: IntArray): Pair<List<Int>, String> {
+    private fun generate(
+        promptIds: IntArray,
+        tokenizer: QwenTokenizer,
+        decoder: OrtSession,
+    ): Pair<List<Int>, String> {
         val seq = promptIds.size
         val generated = ArrayList<Int>(MAX_NEW_TOKENS)
         var pastResult: OrtSession.Result? = null

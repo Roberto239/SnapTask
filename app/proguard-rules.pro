@@ -4,13 +4,9 @@
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 
-# Vosk вызывает libvosk.so через JNA: сохраняем классы и реализации интерфейсов JNA.
--keep class org.vosk.** { *; }
--dontwarn org.vosk.**
--keep class com.sun.jna.** { *; }
--keep class * implements com.sun.jna.** { *; }
--dontwarn com.sun.jna.**
--dontwarn java.awt.**
+# sherpa-onnx вызывает JNI-классы распознавания речи из libsherpa-onnx-jni.so.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
 
 # Сохраняем имена данных, которые читаются через рефлексию Room/Hilt.
 -keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*

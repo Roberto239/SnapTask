@@ -24,6 +24,21 @@ val BlueDark = Color(0xFF2A5BCB)
 val PurpleDark = Color(0xFF7B3FD1)
 val SuccessDark = Color(0xFF2E9C7E)
 
+// Космические темы: «Небула» (пурпурная туманность) и «Галактика» (звёздное небо).
+val NebulaBackground = Color(0xFF0B0518)
+val NebulaSurface = Color(0xE61A0E30)
+val NebulaSurfaceVariant = Color(0xE62D1B4C)
+val NebulaPrimary = Color(0xFFF0ABFC)
+val NebulaSecondary = Color(0xFFC084FC)
+val NebulaTertiary = Color(0xFFF9A8D4)
+
+val GalaxyBackground = Color(0xFF06030F)
+val GalaxySurface = Color(0xE1130C2B)
+val GalaxySurfaceVariant = Color(0xE6231B4A)
+val GalaxyPrimary = Color(0xFFA78BFA)
+val GalaxySecondary = Color(0xFF93C5FD)
+val GalaxyTertiary = Color(0xFFF0ABFC)
+
 val PriorityLow = Color(0xFF8E97AD)
 val PriorityNormal = Color(0xFF5B8DF6)
 val PriorityHigh = Color(0xFFFFA24C)

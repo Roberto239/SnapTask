@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -50,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptask.app.BuildConfig
 import com.snaptask.app.domain.ThemeMode
 import com.snaptask.app.ui.components.NotificationSettingsCard
+import com.snaptask.app.ui.theme.themeSwatchBrush
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -119,10 +121,17 @@ fun SettingsScreen(
                             selected = themeMode == mode,
                             onClick = { viewModel.setThemeMode(mode) },
                         )
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(themeSwatchBrush(mode)),
+                        )
                         Text(
                             text = mode.label,
                             style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(start = 4.dp),
+                            modifier = Modifier.padding(start = 10.dp),
                         )
                     }
                 }

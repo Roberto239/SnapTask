@@ -34,6 +34,8 @@ import com.snaptask.app.ui.screens.calendar.CalendarScreen
 import com.snaptask.app.ui.screens.settings.SettingsScreen
 import com.snaptask.app.ui.screens.taskeditor.TaskEditorScreen
 import com.snaptask.app.ui.screens.tasks.TasksScreen
+import com.snaptask.app.ui.theme.CosmicBackground
+import com.snaptask.app.ui.theme.LocalCosmicTheme
 
 private const val TASK_EDITOR_ROUTE = "taskEditor"
 
@@ -102,19 +104,25 @@ fun SnapTaskRoot(
     } else {
         Color(0xFFEDF0FA)
     }
+    val cosmicTheme = LocalCosmicTheme.current
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(background, gradientEnd))),
     ) {
+        if (cosmicTheme != null) {
+            CosmicBackground(mode = cosmicTheme, modifier = Modifier.fillMaxSize())
+        }
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             bottomBar = {
                 if (showBottomBar) {
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        containerColor = MaterialTheme.colorScheme.surface.copy(
+                            alpha = if (cosmicTheme != null) 0.78f else 0.96f,
+                        ),
                     ) {
                         TopLevelDestination.entries.forEach { destination ->
                             NavigationBarItem(

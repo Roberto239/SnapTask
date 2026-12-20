@@ -39,6 +39,7 @@ import com.snaptask.app.ui.icons.AppIcons
 @Composable
 fun VoiceInputSheet(
     phase: VoicePhase,
+    target: VoiceTarget,
     text: String,
     error: String?,
     onStop: () -> Unit,
@@ -65,7 +66,7 @@ fun VoiceInputSheet(
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                text = "Офлайн · Vosk small-ru",
+                text = "Офлайн · GigaAM v3",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -96,7 +97,7 @@ fun VoiceInputSheet(
             val status = when (phase) {
                 VoicePhase.LOADING -> "Готовлю голосовую модель…"
                 VoicePhase.LISTENING -> "Слушаю…"
-                VoicePhase.PROCESSING -> "Разбираю сказанное…"
+                VoicePhase.PROCESSING -> if (text.isBlank()) "Распознаю…" else "Разбираю сказанное…"
                 VoicePhase.IDLE -> if (error != null) "Не получилось" else "Готово"
             }
             Text(
@@ -121,9 +122,14 @@ fun VoiceInputSheet(
                 }
             } else if (phase == VoicePhase.LISTENING) {
                 Text(
-                    text = "Продиктуйте задачу: «завтра в 10 позвонить маме», " +
-                        "«каждый вторник в 19:00 тренировка» или " +
-                        "«купить продукты: молоко, хлеб, яйца».",
+                    text = if (target == VoiceTarget.DESCRIPTION) {
+                        "Продиктуйте, что добавить в описание: «кабинет 12, взять полис и паспорт», " +
+                            "«позвонить перед выходом». Можно сказать «очисти описание»."
+                    } else {
+                        "Продиктуйте задачу: «завтра в 10 позвонить маме», " +
+                            "«каждый вторник в 19:00 тренировка» или " +
+                            "«купить продукты: молоко, хлеб, яйца»."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

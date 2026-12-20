@@ -299,6 +299,19 @@ class EventParserTest {
     }
 
     @Test
+    fun `strips spoken time of day after clock time from title`() {
+        val event = EventParser.parse(
+            "",
+            "5 декабря в 10:00 утра позвонить врачу.",
+            LocalDate.of(2026, 12, 1),
+        )
+
+        assertEquals("Позвонить врачу", event.title)
+        assertEquals(LocalDate.of(2026, 12, 5), event.date)
+        assertEquals(LocalTime.of(10, 0), event.time)
+    }
+
+    @Test
     fun `parses weekly recurrence and anchors nearest weekday`() {
         val ocr = "каждый вторник в 19:00 тренировка"
         val raw = """

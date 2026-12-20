@@ -52,6 +52,30 @@ class SpokenTextNormalizerTest {
     }
 
     @Test
+    fun `keeps already formatted clock times untouched`() {
+        assertEquals(
+            "Каждый вторник в 19:00 тренировка.",
+            SpokenTextNormalizer.normalize("Каждый вторник в 19:00 тренировка."),
+        )
+        assertEquals(
+            "5 декабря в 10:00 утра позвонить врачу.",
+            SpokenTextNormalizer.normalize("5 декабря в 10:00 утра позвонить врачу."),
+        )
+        assertEquals(
+            "в 09:30 встреча",
+            SpokenTextNormalizer.normalize("в 09:30 встреча"),
+        )
+        assertEquals(
+            "встреча в 18.45",
+            SpokenTextNormalizer.normalize("встреча в 18.45"),
+        )
+        assertEquals(
+            "в 19:00:00 созвон",
+            SpokenTextNormalizer.normalize("в 19:00:00 созвон"),
+        )
+    }
+
+    @Test
     fun `normalizes afternoon hours with word of day`() {
         assertEquals(
             "в 14:00 стоматолог",

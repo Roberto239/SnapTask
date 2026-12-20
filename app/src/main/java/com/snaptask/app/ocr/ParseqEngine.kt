@@ -34,10 +34,42 @@ class ParseqEngine @Inject constructor(
 ) {
 
     private val environment: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
+    private val sessionLock = Any()
 
-    private val encoder: OrtSession by lazy { createSession("parseq/encoder.onnx") }
-    private val arStep: OrtSession by lazy { createSession("parseq/ar_step.onnx") }
-    private val refine: OrtSession by lazy { createSession("parseq/refine.onnx") }
+    @Volatile
+    private var encoder: OrtSession? = null
+
+    @Volatile
+    private var arStep: OrtSession? = null
+
+    @Volatile
+    private var refine: OrtSession? = null
+
+    /** Освобождает ONNX-сессии PARSeq-S; при следующем вызове они пересоздадутся. */
+    fun closeSessions() {
+        synchronized(sessionLock) {
+            val hadSessions = encoder != null || arStep != null || refine != null
+            listOfNotNull(encoder, arStep, refine).forEach { session ->
+                runCatching { session.close() }
+            }
+            encoder = null
+            arStep = null
+            refine = null
+            if (hadSessions) Log.i(TAG, "PARSeq-S sessions released")
+        }
+    }
+
+    private fun ensureEncoder(): OrtSession = synchronized(sessionLock) {
+        encoder ?: createSession("parseq/encoder.onnx").also { encoder = it }
+    }
+
+    private fun ensureArStep(): OrtSession = synchronized(sessionLock) {
+        arStep ?: createSession("parseq/ar_step.onnx").also { arStep = it }
+    }
+
+    private fun ensureRefine(): OrtSession = synchronized(sessionLock) {
+        refine ?: createSession("parseq/refine.onnx").also { refine = it }
+    }
 
     private val charset: String by lazy {
         context.assets.open("parseq/charset.txt").use { input ->
@@ -55,6 +87,16 @@ class ParseqEngine @Inject constructor(
         get() = posQueries.size / EMBED_DIM
 
     fun recognizeLine(
+        source: Bitmap,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+    ): ParseqResult? = synchronized(sessionLock) {
+        recognizeLineLocked(source, left, top, right, bottom)
+    }
+
+    private fun recognizeLineLocked(
         source: Bitmap,
         left: Int,
         top: Int,
@@ -116,7 +158,7 @@ class ParseqEngine @Inject constructor(
         )
         var encoded: OrtSession.Result? = null
         try {
-            encoded = encoder.run(mapOf("images" to images))
+            encoded = ensureEncoder().run(mapOf("images" to images))
             val memory = encoded.get("memory").orElseThrow() as OnnxTensor
             val target = greedyDecode(memory)
             val (rawText, confidence) = refineDecode(memory, target)
@@ -157,7 +199,7 @@ class ParseqEngine @Inject constructor(
                 EMBED_DIM.toLong(),
             )
             try {
-                arStep.run(
+                ensureArStep().run(
                     mapOf(
                         "tgt_in" to tgtIn,
                         "memory" to memory,
@@ -220,7 +262,7 @@ class ParseqEngine @Inject constructor(
         val queryTensor = floatTensor(queryBias, length.toLong(), length.toLong())
 
         try {
-            refine.run(
+            ensureRefine().run(
                 mapOf(
                     "tgt_in" to tgtIn,
                     "memory" to memory,

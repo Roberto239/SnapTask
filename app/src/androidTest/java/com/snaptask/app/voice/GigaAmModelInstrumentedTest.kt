@@ -18,16 +18,16 @@ import org.junit.runner.RunWith
 
 /**
  * Сквозная проверка голосового ввода на реальном устройстве: русская речь
- * (16 кГц, моно, PCM16 WAV) → распаковка модели Vosk из assets → libvosk.so
- * через JNA → распознавание → SpokenTextNormalizer → EventParser.
+ * (16 кГц, моно, PCM16 WAV) → копирование модели GigaAM v3 из assets →
+ * sherpa-onnx → распознавание → SpokenTextNormalizer → EventParser.
  *
  * На Infinix/XOS `Usf_Hiber` замораживает instrumentation-процесс примерно через
  * 4 секунды, поэтому каждый сценарий — отдельный тест, и на устройстве его
  * запускают отдельным `am instrument` (по одному методу на процесс):
- * `-e class com.snaptask.app.voice.VoskModelInstrumentedTest#callMom`.
+ * `-e class com.snaptask.app.voice.GigaAmModelInstrumentedTest#callMom`.
  */
 @RunWith(AndroidJUnit4::class)
-class VoskModelInstrumentedTest {
+class GigaAmModelInstrumentedTest {
 
     private val today = LocalDate.of(2026, 12, 15)
 
@@ -85,7 +85,10 @@ class VoskModelInstrumentedTest {
         val samples = parsePcm16MonoWav(wav)
         assertTrue("WAV пуст: $name", samples.size > 16_000)
 
-        val recognizer = VoskSpeechRecognizer(instrumentation.targetContext)
+        // GigaAM остаётся в памяти процесса (в sherpa-onnx 2.0.4 повторная
+        // загрузка после release() зависает), поэтому каждый метод гоняем
+        // отдельным `am instrument` в своём процессе.
+        val recognizer = GigaAmSpeechRecognizer(instrumentation.targetContext)
         val started = System.currentTimeMillis()
         val recognized = recognizer.transcribePcm(samples)
         val duration = System.currentTimeMillis() - started

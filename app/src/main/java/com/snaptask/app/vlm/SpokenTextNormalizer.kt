@@ -1,7 +1,7 @@
 package com.snaptask.app.vlm
 
 /**
- * Приводит распознанную Vosk речь к виду, который понимают эвристики и Qwen:
+ * Приводит распознанную речь (GigaAM/Vosk) к виду, который понимают эвристики и Qwen:
  * числительные времени, дат и «через N» заменяются цифрами
  * («в девятнадцать ноль ноль» → «в 19:00», «пятого декабря» → «5 декабря»,
  * «через два дня» → «через 2 дня»). Остальной текст не меняется.
@@ -23,6 +23,9 @@ internal object SpokenTextNormalizer {
 
     private val TOKEN = Regex("[\\p{L}\\p{N}]+")
     private val DIGITS = Regex("\\d+")
+    // Уже готовая запись времени от распознавателя («19:00», «9.30», «19:00:00»):
+    // её токены не трогаем, иначе «в 19:00» превращается в «в 19:00:00».
+    private val EXISTING_CLOCK = Regex("\\d{1,2}[:.]\\d{2}(?:[:.]\\d{2})?")
 
     private val CARDINAL_UNITS = mapOf(
         "ноль" to 0, "нуль" to 0,
@@ -105,13 +108,20 @@ internal object SpokenTextNormalizer {
     private fun normalizeTimes(text: String): String {
         val tokens = tokenize(text)
         if (tokens.isEmpty()) return text
+        val clockTokens = existingClockTokenIndexes(text, tokens)
         val replacements = ArrayList<Replacement>()
         var index = 0
         while (index < tokens.size) {
+            if (index in clockTokens) {
+                index++
+                continue
+            }
             val lower = tokens[index].text.lowercase()
             if (lower in TIME_PREPOSITIONS) {
                 val next = index + 1
-                if (next < tokens.size && isAdjacent(text, tokens[index], tokens[next])) {
+                if (next < tokens.size && next !in clockTokens &&
+                    isAdjacent(text, tokens[index], tokens[next])
+                ) {
                     val parsed = parseTime(text, tokens, next)
                     if (parsed != null && !followedByNonTimeWord(text, tokens, parsed.endIndex)) {
                         replacements += Replacement(
@@ -225,6 +235,16 @@ internal object SpokenTextNormalizer {
             endIndex = index - 1,
             strong = strong,
         )
+    }
+
+    private fun existingClockTokenIndexes(text: String, tokens: List<Token>): Set<Int> {
+        val spans = EXISTING_CLOCK.findAll(text).map { it.range }.toList()
+        if (spans.isEmpty()) return emptySet()
+        val result = HashSet<Int>()
+        for ((index, token) in tokens.withIndex()) {
+            if (spans.any { token.start <= it.last && it.first < token.end }) result += index
+        }
+        return result
     }
 
     private fun parseSingleDigit(token: Token): Int? {

@@ -100,24 +100,26 @@ fun TaskEditorScreen(
     var showCamera by rememberSaveable { mutableStateOf(false) }
     var showPhoto by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    var pendingVoiceTarget by remember { mutableStateOf(VoiceTarget.TASK) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            viewModel.startVoiceInput()
+            viewModel.startVoiceInput(pendingVoiceTarget)
         } else {
             viewModel.onVoicePermissionDenied()
         }
     }
 
-    val startVoiceInput = {
+    val startVoiceInput: (VoiceTarget) -> Unit = { target ->
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            viewModel.startVoiceInput()
+            viewModel.startVoiceInput(target)
         } else {
+            pendingVoiceTarget = target
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -136,7 +138,7 @@ fun TaskEditorScreen(
     LaunchedEffect(state.autoStartAction) {
         when (state.autoStartAction) {
             EDITOR_ACTION_VOICE -> {
-                startVoiceInput()
+                startVoiceInput(VoiceTarget.TASK)
                 viewModel.consumeAutoStartAction()
             }
             EDITOR_ACTION_PHOTO -> {
@@ -222,7 +224,7 @@ fun TaskEditorScreen(
                     null
                 },
                 trailingIcon = {
-                    IconButton(onClick = { startVoiceInput() }) {
+                    IconButton(onClick = { startVoiceInput(VoiceTarget.TASK) }) {
                         Icon(
                             AppIcons.Microphone,
                             contentDescription = "Голосовой ввод",
@@ -265,6 +267,18 @@ fun TaskEditorScreen(
                 onValueChange = viewModel::setNotes,
                 label = { Text("Описание") },
                 placeholder = { Text("Детали, адрес, сумма…") },
+                trailingIcon = {
+                    IconButton(
+                        onClick = { startVoiceInput(VoiceTarget.DESCRIPTION) },
+                        enabled = state.voicePhase == VoicePhase.IDLE,
+                    ) {
+                        Icon(
+                            AppIcons.Microphone,
+                            contentDescription = "Добавить описание голосом",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                },
                 minLines = 3,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -272,7 +286,7 @@ fun TaskEditorScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
-                    onClick = { startVoiceInput() },
+                    onClick = { startVoiceInput(VoiceTarget.TASK) },
                     enabled = !state.isAnalyzingPhoto &&
                         !state.isRecognizing &&
                         state.voicePhase == VoicePhase.IDLE,
@@ -288,9 +302,11 @@ fun TaskEditorScreen(
                     Text("Заполнить голосом")
                 }
                 Text(
-                    text = "Офлайн-диктовка: Vosk small-ru распознает речь и заполнит название, " +
-                        "срок, категорию, приоритет, повторение и чек-лист. В уже заполненной " +
-                        "задаче можно сказать «перенеси на завтра в 10» или «напомни за час до».",
+                    text = "Офлайн-диктовка GigaAM v3: распознает речь с пунктуацией и заполнит " +
+                        "название, описание, срок, категорию, приоритет, повторение и чек-лист. " +
+                        "В уже заполненной задаче скажите «добавь в описание кабинет 12», " +
+                        "«перенеси на завтра в 10» или «напомни за час до». Микрофон у поля " +
+                        "«Описание» просто дописывает туда сказанное.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -970,10 +986,11 @@ fun TaskEditorScreen(
     if (state.showVoiceSheet) {
         VoiceInputSheet(
             phase = state.voicePhase,
+            target = state.voiceTarget,
             text = state.voiceText,
             error = state.voiceError,
             onStop = viewModel::stopVoiceInput,
-            onRetry = viewModel::startVoiceInput,
+            onRetry = { viewModel.startVoiceInput(state.voiceTarget) },
             onCancel = viewModel::cancelVoiceInput,
         )
     }

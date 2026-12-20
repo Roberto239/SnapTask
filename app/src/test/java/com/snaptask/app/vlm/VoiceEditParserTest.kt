@@ -107,6 +107,52 @@ class VoiceEditParserTest {
     }
 
     @Test
+    fun `appends text to description`() {
+        val variants = listOf(
+            "добавь в описание кабинет 12, взять полис",
+            "Добавь в описание: кабинет 12, взять полис.",
+            "допиши в заметки кабинет 12, взять полис",
+            "запиши в описание кабинет 12, взять полис!",
+            "добавь кабинет 12, взять полис в описание",
+            "в описание добавь кабинет 12, взять полис",
+            "допиши в заметку кабинет 12, взять полис",
+        )
+        variants.forEach { phrase ->
+            val command = VoiceEditParser.parse(phrase, today)
+            assertEquals(phrase, "Кабинет 12, взять полис", command?.appendDescription)
+            assertTrue(phrase, command?.hasDescriptionChanges == true)
+            assertTrue(phrase, command?.hasChanges == true)
+            assertNull(phrase, command?.description)
+        }
+    }
+
+    @Test
+    fun `replaces description`() {
+        val command = VoiceEditParser.parse("измени описание на взять паспорт и полис", today)
+        assertEquals("Взять паспорт и полис", command?.description)
+        assertNull(command?.appendDescription)
+
+        val short = VoiceEditParser.parse("Замени описание: кабинет 5.", today)
+        assertEquals("Кабинет 5", short?.description)
+    }
+
+    @Test
+    fun `clears description`() {
+        assertTrue(VoiceEditParser.parse("очисти описание", today)?.clearDescription == true)
+        assertTrue(VoiceEditParser.parse("Удали описание полностью.", today)?.clearDescription == true)
+        assertTrue(VoiceEditParser.parse("сотри заметки", today)?.clearDescription == true)
+        assertTrue(VoiceEditParser.parse("убери описание", today)?.hasDescriptionChanges == true)
+    }
+
+    @Test
+    fun `plain phrases about description are not edit commands`() {
+        assertNull(VoiceEditParser.parse("прочитать описание задачи", today))
+        assertNull(VoiceEditParser.parse("описание к врачу", today))
+        assertNull(VoiceEditParser.parse("добавь описание", today))
+        assertNull(VoiceEditParser.parse("измени описание", today))
+    }
+
+    @Test
     fun `combines move and extra reminder in one command`() {
         val command = VoiceEditParser.parse("перенеси на завтра в 10 и напомни за час до", today)
 

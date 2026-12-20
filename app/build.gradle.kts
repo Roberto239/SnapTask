@@ -17,8 +17,8 @@ android {
         applicationId = "com.snaptask.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.2.0"
+        versionCode = 14
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -68,6 +68,15 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            // Приложение только для arm64-v8a: в AAR sherpa-onnx кроме arm64 лежит
+            // x86-копия libonnxruntime.so, которая конфликтует с onnxruntime-android.
+            excludes += listOf(
+                "lib/armeabi-v7a/**",
+                "lib/x86/**",
+                "lib/x86_64/**",
+            )
+        }
     }
 }
 
@@ -107,9 +116,8 @@ dependencies {
 
     implementation(libs.onnxruntime.android)
 
-    // Офлайн-распознавание речи Vosk (Kaldi) + JNA для доступа к libvosk.so.
-    implementation(libs.vosk.android)
-    implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+    // Офлайн-распознавание речи GigaAM v3 (sherpa-onnx, статически слинкованный onnxruntime).
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"))
 
     implementation(libs.androidx.profileinstaller)
 
