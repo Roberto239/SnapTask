@@ -2,6 +2,7 @@ package com.snaptask.app.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -10,12 +11,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.snaptask.app.domain.ThemeMode
 
-/** Текущая космическая тема (для фона-туманности) или null для обычных тем. */
-val LocalCosmicTheme = staticCompositionLocalOf<ThemeMode?> { null }
+/** Текущие обои (космические или фото) или null для базовых тем без обоев. */
+val LocalWallpaperTheme = staticCompositionLocalOf<ThemeMode?> { null }
 
 private val DarkColors = darkColorScheme(
     primary = Blue,
@@ -140,6 +142,143 @@ private val GalaxyColors = darkColorScheme(
     surfaceContainerHighest = Color(0xF5261B50),
 )
 
+/**
+ * Тёмная схема для фотообоев: поверхности полупрозрачные, с оттенком обоев,
+ * поэтому карточки читаются на любом фоне, а сам фон остаётся виден.
+ */
+private fun photoWallpaperColors(
+    base: Long,
+    accent: Long,
+    accentSecondary: Long,
+    accentTertiary: Long,
+    onAccent: Long,
+): ColorScheme {
+    val baseColor = Color(base)
+    val accentColor = Color(accent)
+    val secondaryColor = Color(accentSecondary)
+    val tertiaryColor = Color(accentTertiary)
+    val container = lerp(baseColor, accentColor, 0.10f)
+    val onBackground = Color(0xFFF7F2FB)
+    return darkColorScheme(
+        primary = accentColor,
+        onPrimary = Color(onAccent),
+        primaryContainer = lerp(baseColor, accentColor, 0.34f),
+        onPrimaryContainer = Color(0xFFFCEBFF),
+        inversePrimary = accentColor,
+        secondary = secondaryColor,
+        onSecondary = Color(onAccent),
+        secondaryContainer = lerp(baseColor, secondaryColor, 0.30f),
+        onSecondaryContainer = Color(0xFFF3E8FF),
+        tertiary = tertiaryColor,
+        onTertiary = Color(onAccent),
+        tertiaryContainer = lerp(baseColor, tertiaryColor, 0.28f),
+        onTertiaryContainer = Color(0xFFFFE8F4),
+        background = baseColor,
+        onBackground = onBackground,
+        surface = container.copy(alpha = 0.90f),
+        onSurface = onBackground,
+        surfaceVariant = lerp(container, accentColor, 0.16f).copy(alpha = 0.90f),
+        onSurfaceVariant = lerp(Color(0xFFE8DEF5), accentColor, 0.12f),
+        surfaceTint = accentColor,
+        inverseSurface = onBackground,
+        inverseOnSurface = baseColor,
+        error = Color(0xFFFF6B8A),
+        onError = Color(0xFF3B0710),
+        errorContainer = Color(0xFF5B1430),
+        onErrorContainer = Color(0xFFFFD9E2),
+        outline = lerp(container, accentColor, 0.42f),
+        outlineVariant = lerp(container, accentColor, 0.24f),
+        scrim = Color.Black,
+        surfaceBright = lerp(container, accentColor, 0.24f),
+        surfaceDim = baseColor,
+        surfaceContainerLowest = baseColor.copy(alpha = 0.92f),
+        surfaceContainerLow = container.copy(alpha = 0.88f),
+        surfaceContainer = container.copy(alpha = 0.90f),
+        surfaceContainerHigh = lerp(container, accentColor, 0.06f).copy(alpha = 0.93f),
+        surfaceContainerHighest = lerp(container, accentColor, 0.10f).copy(alpha = 0.95f),
+    )
+}
+
+private val SakuraColors = photoWallpaperColors(
+    base = 0xFF1F0A12,
+    accent = 0xFFFFB7CD,
+    accentSecondary = 0xFFFF8FAE,
+    accentTertiary = 0xFFFFD9A8,
+    onAccent = 0xFF3D0A1C,
+)
+
+private val LavenderColors = photoWallpaperColors(
+    base = 0xFF130A26,
+    accent = 0xFFD8B4FE,
+    accentSecondary = 0xFFE879F9,
+    accentTertiary = 0xFF93C5FD,
+    onAccent = 0xFF2A0B45,
+)
+
+private val CloudsColors = photoWallpaperColors(
+    base = 0xFF11113F,
+    accent = 0xFFC4B5FD,
+    accentSecondary = 0xFF7DD3FC,
+    accentTertiary = 0xFFF0ABFC,
+    onAccent = 0xFF1B1050,
+)
+
+private val NeonColors = photoWallpaperColors(
+    base = 0xFF070B1D,
+    accent = 0xFFF0ABFC,
+    accentSecondary = 0xFFE879F9,
+    accentTertiary = 0xFF60A5FA,
+    onAccent = 0xFF330B42,
+)
+
+private val MoonColors = photoWallpaperColors(
+    base = 0xFF04101F,
+    accent = 0xFF93C5FD,
+    accentSecondary = 0xFF60A5FA,
+    accentTertiary = 0xFFE0F2FE,
+    onAccent = 0xFF08213F,
+)
+
+private val ButterflyColors = photoWallpaperColors(
+    base = 0xFF140821,
+    accent = 0xFFE9D5FF,
+    accentSecondary = 0xFFC084FC,
+    accentTertiary = 0xFF93C5FD,
+    onAccent = 0xFF2B0B45,
+)
+
+private val AutumnColors = photoWallpaperColors(
+    base = 0xFF1B0D08,
+    accent = 0xFFFDBA74,
+    accentSecondary = 0xFFF87171,
+    accentTertiary = 0xFFFDE68A,
+    onAccent = 0xFF3B1508,
+)
+
+private val AmethystColors = photoWallpaperColors(
+    base = 0xFF130A2D,
+    accent = 0xFFC4B5FD,
+    accentSecondary = 0xFFA78BFA,
+    accentTertiary = 0xFFF0ABFC,
+    onAccent = 0xFF22104D,
+)
+
+private val NightDriveColors = photoWallpaperColors(
+    base = 0xFF0C0722,
+    accent = 0xFFC084FC,
+    accentSecondary = 0xFFA855F7,
+    accentTertiary = 0xFF60A5FA,
+    onAccent = 0xFF240E4D,
+)
+
+private val SpringDriveColors = photoWallpaperColors(
+    base = 0xFF1F0B16,
+    accent = 0xFFF9A8D4,
+    accentSecondary = 0xFFFDBA74,
+    accentTertiary = 0xFFFDE68A,
+    onAccent = 0xFF3F0C24,
+)
+
 @Composable
 fun SnapTaskTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -148,15 +287,25 @@ fun SnapTaskTheme(
     val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
-        ThemeMode.DARK, ThemeMode.NEBULA, ThemeMode.GALAXY -> true
+        else -> true
     }
     val colors = when (themeMode) {
         ThemeMode.NEBULA -> NebulaColors
         ThemeMode.GALAXY -> GalaxyColors
+        ThemeMode.SAKURA -> SakuraColors
+        ThemeMode.LAVENDER -> LavenderColors
+        ThemeMode.CLOUDS -> CloudsColors
+        ThemeMode.NEON -> NeonColors
+        ThemeMode.MOON -> MoonColors
+        ThemeMode.BUTTERFLY -> ButterflyColors
+        ThemeMode.AUTUMN -> AutumnColors
+        ThemeMode.AMETHYST -> AmethystColors
+        ThemeMode.NIGHT_DRIVE -> NightDriveColors
+        ThemeMode.SPRING_DRIVE -> SpringDriveColors
         ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK ->
             if (darkTheme) DarkColors else LightColors
     }
-    val cosmic = themeMode.takeIf { it == ThemeMode.NEBULA || it == ThemeMode.GALAXY }
+    val wallpaper = themeMode.takeIf { it.isWallpaper }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -169,7 +318,7 @@ fun SnapTaskTheme(
         }
     }
 
-    CompositionLocalProvider(LocalCosmicTheme provides cosmic) {
+    CompositionLocalProvider(LocalWallpaperTheme provides wallpaper) {
         MaterialTheme(
             colorScheme = colors,
             typography = SnapTaskTypography,

@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptask.app.BuildConfig
 import com.snaptask.app.domain.ThemeMode
 import com.snaptask.app.ui.components.NotificationSettingsCard
+import com.snaptask.app.ui.theme.WallpaperPreview
 import com.snaptask.app.ui.theme.themeSwatchBrush
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -75,6 +76,7 @@ fun SettingsScreen(
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
     var showAddCategory by remember { mutableStateOf(false) }
+    var showWallpaperPicker by remember { mutableStateOf(false) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -109,7 +111,7 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column {
-                ThemeMode.entries.forEach { mode ->
+                ThemeMode.baseThemes.forEach { mode ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -134,6 +136,66 @@ fun SettingsScreen(
                             modifier = Modifier.padding(start = 10.dp),
                         )
                     }
+                }
+            }
+        }
+
+        Text(
+            text = "Обои",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 62.dp, height = 104.dp)
+                            .clip(RoundedCornerShape(14.dp)),
+                    ) {
+                        if (themeMode.isWallpaper) {
+                            WallpaperPreview(mode = themeMode, modifier = Modifier.fillMaxSize())
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(themeSwatchBrush(themeMode)),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .padding(start = 14.dp)
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (themeMode.isWallpaper) themeMode.label else "Без обоев",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = if (themeMode.isWallpaper) {
+                                "Обои применены. Нажмите «Выбрать обои», чтобы полистать и сменить."
+                            } else {
+                                "Космические и фотообои — 12 вариантов с предпросмотром."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Button(
+                    onClick = { showWallpaperPicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Выбрать обои")
                 }
             }
         }
@@ -327,6 +389,14 @@ fun SettingsScreen(
                 viewModel.addCategory(name, color)
                 showAddCategory = false
             },
+        )
+    }
+
+    if (showWallpaperPicker) {
+        WallpaperPickerDialog(
+            selected = themeMode,
+            onSelect = viewModel::setThemeMode,
+            onDismiss = { showWallpaperPicker = false },
         )
     }
 
