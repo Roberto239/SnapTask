@@ -3,6 +3,8 @@ package com.snaptask.app.ui.screens.settings
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -20,22 +23,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,10 +50,14 @@ import com.snaptask.app.ui.theme.WallpaperPreview
 import kotlin.math.absoluteValue
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+/** Доля высоты экрана, которую занимает нижнее окно обоев; остаток сверху — зона закрытия. */
+private const val SHEET_HEIGHT_FRACTION = 0.88f
+
 /**
  * Окно выбора обоев: крупное превью, которое перелистывается свайпами
  * влево и вправо по всем 12 обоям. Страница, на которой остановился
- * пользователь, сразу применяется, «Готово» закрывает окно.
+ * пользователь, сразу применяется, поэтому кнопок «Готово» и «Закрыть» нет:
+ * окно закрывается нажатием на пустое место сверху над обоями (или «Назад»).
  */
 @Composable
 fun WallpaperPickerDialog(
@@ -62,6 +69,7 @@ fun WallpaperPickerDialog(
     val initialPage = wallpapers.indexOf(selected).coerceAtLeast(0)
     val pagerState = rememberPagerState(initialPage = initialPage) { wallpapers.size }
     val currentMode = wallpapers[pagerState.currentPage]
+    val noRipple = remember { MutableInteractionSource() }
 
     // Применяем обои, когда страница после свайпа остановилась.
     LaunchedEffect(pagerState) {
@@ -74,16 +82,24 @@ fun WallpaperPickerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 40.dp),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Surface(
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Пустое место над окном обоев: нажатие закрывает выбор.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.92f),
+                    .fillMaxHeight(1f - SHEET_HEIGHT_FRACTION)
+                    .clickable(
+                        interactionSource = noRipple,
+                        indication = null,
+                        onClick = onDismiss,
+                    )
+                    .semantics { contentDescription = "Закрыть выбор обоев" },
+            )
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(SHEET_HEIGHT_FRACTION),
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 3.dp,
@@ -93,29 +109,27 @@ fun WallpaperPickerDialog(
                         .fillMaxSize()
                         .padding(horizontal = 16.dp),
                 ) {
-                    Row(
+                    // Верхняя полоса окна с «ручкой»: нажатие на пустое место над обоями закрывает окно.
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 14.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .height(44.dp)
+                            .clickable(
+                                interactionSource = noRipple,
+                                indication = null,
+                                onClick = onDismiss,
+                            )
+                            .semantics { contentDescription = "Закрыть выбор обоев" },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Обои",
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                text = "Листайте влево и вправо — обои применятся сразу",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Закрыть",
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                ),
+                        )
                     }
                     HorizontalPager(
                         state = pagerState,
@@ -147,14 +161,14 @@ fun WallpaperPickerDialog(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .aspectRatio(9f / 20f)
-                                    .padding(vertical = 16.dp),
+                                    .padding(vertical = 12.dp),
                             )
                         }
                     }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp),
+                            .padding(top = 2.dp, bottom = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         PagerDots(
@@ -173,14 +187,6 @@ fun WallpaperPickerDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    Button(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 16.dp),
-                    ) {
-                        Text("Готово")
                     }
                 }
             }

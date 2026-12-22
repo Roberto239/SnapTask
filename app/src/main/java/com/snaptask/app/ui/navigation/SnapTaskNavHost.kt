@@ -1,9 +1,13 @@
 package com.snaptask.app.ui.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
@@ -18,12 +22,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -36,7 +40,9 @@ import com.snaptask.app.ui.screens.taskeditor.TaskEditorScreen
 import com.snaptask.app.ui.screens.tasks.TasksScreen
 import com.snaptask.app.ui.theme.LocalWallpaperTheme
 import com.snaptask.app.ui.theme.WallpaperBackground
+import kotlinx.coroutines.launch
 
+private const val HOME_ROUTE = "home"
 private const val TASK_EDITOR_ROUTE = "taskEditor"
 
 private fun taskEditorRoute(taskId: Long = 0L, action: String = ""): String =
@@ -46,14 +52,14 @@ private fun taskEditorRoute(taskId: Long = 0L, action: String = ""): String =
         "$TASK_EDITOR_ROUTE/$taskId?action=$action"
     }
 
+/** Главные экраны — страницы горизонтального пейджера в порядке нижних вкладок. */
 enum class TopLevelDestination(
-    val route: String,
     val label: String,
     val icon: ImageVector,
 ) {
-    Tasks("tasks", "Задачи", Icons.Filled.CheckCircle),
-    Calendar("calendar", "Календарь", Icons.Filled.DateRange),
-    Settings("settings", "Настройки", Icons.Filled.Settings),
+    Tasks("Задачи", Icons.Filled.CheckCircle),
+    Calendar("Календарь", Icons.Filled.DateRange),
+    Settings("Настройки", Icons.Filled.Settings),
 }
 
 @Composable
@@ -69,6 +75,10 @@ fun SnapTaskRoot(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val pagerState = rememberPagerState(initialPage = TopLevelDestination.Tasks.ordinal) {
+        TopLevelDestination.entries.size
+    }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(openTaskId) {
         val taskId = openTaskId ?: return@LaunchedEffect
@@ -95,8 +105,14 @@ fun SnapTaskRoot(
         onNewTaskActionOpened()
     }
 
-    val showBottomBar = currentRoute == null ||
-        TopLevelDestination.entries.any { it.route == currentRoute }
+    val showBottomBar = currentRoute == null || currentRoute == HOME_ROUTE
+
+    // С «Календаря» или «Настроек» системная кнопка «Назад» сначала возвращает к «Задачам».
+    BackHandler(enabled = showBottomBar && pagerState.currentPage != TopLevelDestination.Tasks.ordinal) {
+        scope.launch {
+            pagerState.animateScrollToPage(TopLevelDestination.Tasks.ordinal)
+        }
+    }
 
     val background = MaterialTheme.colorScheme.background
     val gradientEnd = if (background.luminance() < 0.5f) {
@@ -124,16 +140,12 @@ fun SnapTaskRoot(
                             alpha = if (wallpaperTheme != null) 0.78f else 0.96f,
                         ),
                     ) {
-                        TopLevelDestination.entries.forEach { destination ->
+                        TopLevelDestination.entries.forEachIndexed { index, destination ->
                             NavigationBarItem(
-                                selected = currentRoute == destination.route,
+                                selected = pagerState.currentPage == index,
                                 onClick = {
-                                    navController.navigate(destination.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(index)
                                     }
                                 },
                                 icon = {
@@ -151,26 +163,17 @@ fun SnapTaskRoot(
         ) { innerPadding ->
             NavHost(
                 navController = navController,
-                startDestination = TopLevelDestination.Tasks.route,
+                startDestination = HOME_ROUTE,
                 modifier = Modifier.padding(innerPadding),
             ) {
-                composable(TopLevelDestination.Tasks.route) {
-                    TasksScreen(
+                composable(HOME_ROUTE) {
+                    MainScreenPager(
+                        pagerState = pagerState,
                         onAddTask = { navController.navigate(taskEditorRoute()) },
                         onOpenTask = { taskId ->
                             navController.navigate(taskEditorRoute(taskId))
                         },
                     )
-                }
-                composable(TopLevelDestination.Calendar.route) {
-                    CalendarScreen(
-                        onOpenTask = { taskId ->
-                            navController.navigate(taskEditorRoute(taskId))
-                        },
-                    )
-                }
-                composable(TopLevelDestination.Settings.route) {
-                    SettingsScreen()
                 }
                 composable(
                     route = "$TASK_EDITOR_ROUTE/{taskId}?action={action}",
@@ -190,6 +193,34 @@ fun SnapTaskRoot(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Главные экраны («Задачи», «Календарь», «Настройки») листаются свайпами
+ * влево и вправо; нижние вкладки и системный «Назад» синхронизированы с пейджером.
+ */
+@Composable
+private fun MainScreenPager(
+    pagerState: PagerState,
+    onAddTask: () -> Unit,
+    onOpenTask: (Long) -> Unit,
+) {
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.fillMaxSize(),
+        beyondViewportPageCount = 1,
+    ) { page ->
+        when (TopLevelDestination.entries[page]) {
+            TopLevelDestination.Tasks -> TasksScreen(
+                onAddTask = onAddTask,
+                onOpenTask = onOpenTask,
+            )
+            TopLevelDestination.Calendar -> CalendarScreen(
+                onOpenTask = onOpenTask,
+            )
+            TopLevelDestination.Settings -> SettingsScreen()
         }
     }
 }
