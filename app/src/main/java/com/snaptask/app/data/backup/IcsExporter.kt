@@ -99,13 +99,17 @@ object IcsExporter {
         lines += "UID:snaptask-task-${task.id}@local"
         lines += "DTSTAMP:$stamp"
         lines += "DTSTART:${UTC.format(Instant.ofEpochMilli(dueAt))}"
-        lines += "DTEND:${UTC.format(Instant.ofEpochMilli(dueAt + EVENT_DURATION_MS))}"
+        val duration = task.durationMinutes?.takeIf { it in 1..1440 }?.times(60_000L) ?: EVENT_DURATION_MS
+        lines += "DTEND:${UTC.format(Instant.ofEpochMilli(dueAt + duration))}"
         lines += "SUMMARY:${escape(task.title)}"
         val notes = task.notes.trim()
         if (notes.isNotEmpty()) {
             lines += "DESCRIPTION:${escape(notes)}"
         }
-        rrule(task.recurrenceUnit)?.let { lines += "RRULE:$it" }
+        rrule(task.recurrenceUnit)?.let { rule ->
+            val until = task.recurrenceUntil?.let { ";UNTIL=${UTC.format(Instant.ofEpochMilli(it))}" }.orEmpty()
+            lines += "RRULE:$rule$until"
+        }
 
         val offsets = ReminderOffsets.scheduled(ReminderOffsets.parse(task.reminderOffsets))
         offsets.forEach { minutes ->

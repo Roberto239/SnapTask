@@ -78,7 +78,7 @@ class TasksViewModel @Inject constructor(
 
     fun setCompleted(item: TaskWithCategory, completed: Boolean) {
         viewModelScope.launch {
-            tasksRepository.setCompleted(item.task.id, completed)
+            tasksRepository.completeOccurrence(item.task, completed)
         }
     }
 

@@ -12,7 +12,7 @@ data class BackupPayload(
 ) {
     companion object {
         const val FORMAT = "snaptask-backup"
-        const val VERSION = 1
+        const val VERSION = 2
     }
 }
 
@@ -38,6 +38,13 @@ data class BackupTask(
     val recurrenceUnit: Int,
     val reminderOffsets: String,
     val deletedAt: Long?,
+    val durationMinutes: Int? = null,
+    val recurrenceUntil: Long? = null,
+    val yearAnchor: Int = 0,
+    val escalationMinutes: Int = 0,
+    val sharedAt: Long? = null,
+    val syncId: String = "",
+    val recordingFile: String? = null,
 )
 
 data class BackupChecklistItem(
@@ -93,6 +100,13 @@ object BackupCodec {
             sb.append(",\"recurrenceUnit\":").append(task.recurrenceUnit)
             sb.append(",\"reminderOffsets\":").append(MiniJson.quote(task.reminderOffsets))
             sb.append(",\"deletedAt\":").append(nullableLong(task.deletedAt))
+            sb.append(",\"durationMinutes\":").append(task.durationMinutes)
+            sb.append(",\"recurrenceUntil\":").append(nullableLong(task.recurrenceUntil))
+            sb.append(",\"yearAnchor\":").append(task.yearAnchor)
+            sb.append(",\"escalationMinutes\":").append(task.escalationMinutes)
+            sb.append(",\"sharedAt\":").append(nullableLong(task.sharedAt))
+            sb.append(",\"syncId\":").append(MiniJson.quote(task.syncId))
+            task.recordingFile?.let { sb.append(",\"recordingFile\":").append(MiniJson.quote(it)) }
             sb.append('}')
         }
 
@@ -160,6 +174,13 @@ object BackupCodec {
                     recurrenceUnit = obj.intOr("recurrenceUnit", 0),
                     reminderOffsets = obj.stringOr("reminderOffsets", ""),
                     deletedAt = obj.optLong("deletedAt"),
+                    durationMinutes = obj.optLong("durationMinutes")?.takeIf { it in 1..1440 }?.toInt(),
+                    recurrenceUntil = obj.optLong("recurrenceUntil"),
+                    yearAnchor = obj.intOr("yearAnchor", 0).takeIf { it in 101..1231 } ?: 0,
+                    escalationMinutes = obj.intOr("escalationMinutes", 0).takeIf { it in setOf(5, 10, 15) } ?: 0,
+                    sharedAt = obj.optLong("sharedAt"),
+                    syncId = obj.stringOr("syncId", ""),
+                    recordingFile = obj["recordingFile"] as? String,
                 )
             },
             checklist = root.array("checklist").mapIndexed { index, item ->

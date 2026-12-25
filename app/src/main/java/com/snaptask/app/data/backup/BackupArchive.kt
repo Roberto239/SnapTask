@@ -15,6 +15,7 @@ import java.util.zip.ZipOutputStream
 data class ParsedBackup(
     val payload: BackupPayload,
     val photos: Map<String, File>,
+    val recordings: Map<String, File> = emptyMap(),
 )
 
 /**
@@ -25,6 +26,7 @@ object BackupArchive {
 
     const val JSON_ENTRY = "backup.json"
     const val PHOTO_PREFIX = "photos/"
+    const val VOICE_PREFIX = "voice/"
 
     private const val MAX_JSON_BYTES = 32 * 1024 * 1024
     private const val MAX_PHOTO_BYTES = 30 * 1024 * 1024
@@ -35,14 +37,19 @@ object BackupArchive {
     fun write(output: OutputStream, payload: BackupPayload, photos: Map<String, File>) {
         ZipOutputStream(BufferedOutputStream(output)).use { zip ->
             val json = BackupCodec.encode(payload).toByteArray(Charsets.UTF_8)
+            require(json.size <= MAX_JSON_BYTES) { "Список задач слишком большой для архива" }
+            var total = json.size.toLong()
             zip.putNextEntry(ZipEntry(JSON_ENTRY))
             zip.write(json)
             zip.closeEntry()
 
-            payload.attachments.forEach { attachment ->
-                val name = attachment.file
-                val file = photos[name] ?: return@forEach
-                if (!file.isFile) return@forEach
+            val entries = payload.attachments.map { it.file } + payload.tasks.mapNotNull { it.recordingFile }
+            entries.forEach { name ->
+                val file = requireNotNull(photos[name]) { "Вложение недоступно" }
+                total += file.length()
+                require(file.isFile && file.length() <= MAX_PHOTO_BYTES && total <= MAX_TOTAL_BYTES) {
+                    "Превышен размер резервной копии или нет файла вложения"
+                }
                 zip.putNextEntry(ZipEntry(name))
                 file.inputStream().use { input ->
                     input.copyTo(zip, BUFFER_SIZE)
@@ -59,6 +66,8 @@ object BackupArchive {
     fun read(input: InputStream, tempDir: File): ParsedBackup {
         val photosDir = File(tempDir, "photos").apply { mkdirs() }
         val photos = LinkedHashMap<String, File>()
+        val recordings = LinkedHashMap<String, File>()
+        val audioDir = File(tempDir, "voice").apply { mkdirs() }
         var jsonBytes: ByteArray? = null
         var totalBytes = 0L
 
@@ -69,10 +78,6 @@ object BackupArchive {
                 } catch (e: ZipException) {
                     throw IllegalArgumentException("Повреждённый zip-архив: ${e.message}")
                 } ?: break
-                if (entry.isDirectory) {
-                    zip.closeEntry()
-                    continue
-                }
                 val name = entry.name
                 when {
                     name == JSON_ENTRY -> {
@@ -82,22 +87,24 @@ object BackupArchive {
                         jsonBytes = readLimited(zip, MAX_JSON_BYTES, "backup.json")
                         totalBytes += jsonBytes.size
                     }
-                    name.startsWith(PHOTO_PREFIX) -> {
-                        val fileName = name.removePrefix(PHOTO_PREFIX)
+                    !entry.isDirectory && (name.startsWith(PHOTO_PREFIX) || name.startsWith(VOICE_PREFIX)) -> {
+                        val isVoice = name.startsWith(VOICE_PREFIX)
+                        val targetFiles = if (isVoice) recordings else photos
+                        val fileName = name.substringAfter('/')
                         if (!SAFE_FILE_NAME.matches(fileName)) {
                             throw IllegalArgumentException("Недопустимое имя файла в архиве: $name")
                         }
-                        if (photos.containsKey(name)) {
+                        if (targetFiles.containsKey(name)) {
                             throw IllegalArgumentException("Дубликат файла в архиве: $name")
                         }
-                        val target = File(photosDir, fileName)
+                        val target = File(if (isVoice) audioDir else photosDir, fileName)
                         val written = copyLimited(zip, target, MAX_PHOTO_BYTES, name)
                         totalBytes += written
                         if (totalBytes > MAX_TOTAL_BYTES) {
                             target.delete()
                             throw IllegalArgumentException("Архив слишком большой")
                         }
-                        photos[name] = target
+                        targetFiles[name] = target
                     }
                     else -> {
                         // Неизвестные записи пропускаем, но не даём им раздуть архив.
@@ -107,6 +114,7 @@ object BackupArchive {
                         }
                     }
                 }
+                require(totalBytes <= MAX_TOTAL_BYTES) { "Архив слишком большой" }
                 zip.closeEntry()
             }
         }
@@ -114,7 +122,10 @@ object BackupArchive {
         val rawJson = jsonBytes
             ?: throw IllegalArgumentException("В архиве нет backup.json — это не резервная копия SnapTask")
         val payload = BackupCodec.decode(rawJson.toString(Charsets.UTF_8))
-        return ParsedBackup(payload = payload, photos = photos)
+        require(payload.attachments.all { it.file in photos } &&
+            payload.tasks.all { it.recordingFile == null || it.recordingFile in recordings }
+        ) { "В архиве отсутствуют вложения" }
+        return ParsedBackup(payload = payload, photos = photos, recordings = recordings)
     }
 
     private fun readLimited(input: InputStream, limit: Int, what: String): ByteArray {

@@ -56,8 +56,9 @@ fun themeSwatchBrush(mode: ThemeMode): Brush = when (mode) {
 }
 
 /**
- * Фон под контентом приложения: фотообои с лёгким затемнением сверху и снизу,
- * чтобы заголовки и карточки читались на любом изображении.
+ * Фон под контентом приложения: обои с затемняющей вуалью, чтобы заголовки,
+ * подписи и промежутки между карточками оставались читаемыми на любом изображении.
+ * Сами элементы управления дополнительно получают плотные заливки и контуры.
  */
 @Composable
 fun WallpaperBackground(mode: ThemeMode, modifier: Modifier = Modifier) {
@@ -74,10 +75,10 @@ fun WallpaperBackground(mode: ThemeMode, modifier: Modifier = Modifier) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0x8C000000),
-                        0.28f to Color(0x26000000),
-                        0.72f to Color(0x26000000),
-                        1f to Color(0x99000000),
+                        0f to Color(0xD9000000),
+                        0.22f to Color(0x8C000000),
+                        0.72f to Color(0x8C000000),
+                        1f to Color(0xE0000000),
                     ),
                 ),
         )

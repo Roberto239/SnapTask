@@ -13,9 +13,9 @@ class QwenTokenizer(
     private val tokens: List<String>,
     mergeLines: List<String>,
 ) {
-    private val vocab: HashMap<String, Int> = HashMap(tokens.size * 2)
-    private val mergeRank: HashMap<Long, Int> = HashMap(mergeLines.size * 2)
-    private val mergeResult: HashMap<Long, Int> = HashMap(mergeLines.size * 2)
+    private val byteIds = IntArray(256)
+    // После построения BPE нужны лишь 256 начальных символов и пары (ранг, id).
+    private val merges = HashMap<Long, Long>(mergeLines.size * 4 / 3 + 1)
     private val encoder: Pattern = Pattern.compile(
         "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
         // Android не поддерживает Pattern.UNICODE_CHARACTER_CLASS, а \p{L}/\p{N} работают и без него.
@@ -23,9 +23,11 @@ class QwenTokenizer(
     )
 
     init {
+        val vocab = HashMap<String, Int>(tokens.size * 4 / 3 + 1)
         tokens.forEachIndexed { id, token ->
             if (token.isNotEmpty()) vocab[token] = id
         }
+        for (byte in byteIds.indices) byteIds[byte] = vocab[BYTE_TO_CHAR[byte].toString()] ?: -1
         mergeLines.forEachIndexed { rank, line ->
             val space = line.indexOf(' ')
             if (space <= 0) return@forEachIndexed
@@ -35,8 +37,7 @@ class QwenTokenizer(
             val rightId = vocab[right] ?: return@forEachIndexed
             val merged = vocab[left + right] ?: return@forEachIndexed
             val key = pairKey(leftId, rightId)
-            mergeRank[key] = rank
-            mergeResult[key] = merged
+            merges[key] = pairKey(rank, merged)
         }
     }
 
@@ -50,8 +51,8 @@ class QwenTokenizer(
             val ids = ArrayList<Int>(piece.length)
             val bytes = piece.toByteArray(StandardCharsets.UTF_8)
             for (byte in bytes) {
-                val symbol = BYTE_TO_CHAR[byte.toInt() and 0xFF].toString()
-                val id = vocab[symbol] ?: error("В словаре Qwen нет байтового символа $symbol")
+                val id = byteIds[byte.toInt() and 0xFF]
+                check(id >= 0) { "В словаре Qwen отсутствует байтовый символ" }
                 ids += id
             }
             merge(ids)
@@ -81,14 +82,14 @@ class QwenTokenizer(
             var bestKey = 0L
             for (i in 0 until ids.size - 1) {
                 val key = pairKey(ids[i], ids[i + 1])
-                val rank = mergeRank[key] ?: continue
+                val rank = (merges[key]?.ushr(32) ?: continue).toInt()
                 if (rank < bestRank) {
                     bestRank = rank
                     bestKey = key
                 }
             }
             if (bestRank == Int.MAX_VALUE) return
-            val mergedId = mergeResult[bestKey] ?: return
+            val mergedId = merges[bestKey]?.toInt() ?: return
             val next = ArrayList<Int>(ids.size)
             var i = 0
             while (i < ids.size) {

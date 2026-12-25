@@ -1,27 +1,32 @@
 package com.snaptask.app.ui.screens.taskeditor
 
+import android.content.Intent
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.snaptask.app.ai.AiAnalyzer
+import com.snaptask.app.data.CaptureTools
 import com.snaptask.app.data.CategoriesRepository
 import com.snaptask.app.data.PhotoStorage
 import com.snaptask.app.data.ShareDraft
 import com.snaptask.app.data.ShareDraftStore
+import com.snaptask.app.data.TaskEdits
 import com.snaptask.app.data.TasksRepository
-import com.snaptask.app.data.local.CategoryEntity
-import com.snaptask.app.data.local.ChecklistItemEntity
 import com.snaptask.app.data.local.TaskEntity
-import com.snaptask.app.data.local.TaskWithCategory
 import com.snaptask.app.domain.DateUtils
 import com.snaptask.app.domain.RecurrenceUnit
 import com.snaptask.app.domain.ReminderOffsets
 import com.snaptask.app.domain.ReminderSchedule
+import com.snaptask.app.domain.ScheduleHint
 import com.snaptask.app.domain.TaskPriority
 import com.snaptask.app.domain.TaskTitleValidator
 import com.snaptask.app.ocr.OcrEngine
+import com.snaptask.app.study.ImportedClass
+import com.snaptask.app.study.ScheduleImporter
+import com.snaptask.app.study.StudySchedule
 import com.snaptask.app.ui.util.formatDateWithYear
+import com.snaptask.app.vlm.ChecklistExtractor
 import com.snaptask.app.vlm.EventExtraction
 import com.snaptask.app.vlm.ExtractionContext
 import com.snaptask.app.vlm.SpokenTextNormalizer
@@ -31,308 +36,436 @@ import com.snaptask.app.vlm.VoiceEditParser
 import com.snaptask.app.voice.GigaAmSpeechRecognizer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-const val EDITOR_ACTION_VOICE = "voice"
-const val EDITOR_ACTION_PHOTO = "photo"
-
-data class ChecklistDraft(
-    val id: Long = 0,
-    val text: String = "",
-    val isDone: Boolean = false,
-)
-
-data class ExtractedEventDraft(
-    val title: String = "",
-    val description: String = "",
-    val date: LocalDate? = null,
-    val time: LocalTime? = null,
-    val categoryName: String? = null,
-    val priority: TaskPriority? = null,
-    val recurrence: RecurrenceUnit = RecurrenceUnit.NONE,
-    val checklist: List<String> = emptyList(),
-    val usedModel: Boolean = false,
-    val source: String = "фото",
-)
-
-enum class VoicePhase { IDLE, LOADING, LISTENING, PROCESSING }
-
-/** Куда попадёт распознанный текст: в разбор задачи или в поле «Описание». */
-enum class VoiceTarget { TASK, DESCRIPTION }
-
-data class TaskEditorUiState(
-    val isNew: Boolean = true,
-    val isLoading: Boolean = true,
-    val title: String = "",
-    val notes: String = "",
-    val categoryId: Long? = null,
-    val priority: TaskPriority = TaskPriority.NORMAL,
-    val dueDate: LocalDate? = null,
-    val dueTime: LocalTime = LocalTime.of(9, 0),
-    val recurrence: RecurrenceUnit = RecurrenceUnit.NONE,
-    val reminderOffsets: Set<Int> = emptySet(),
-    val checklist: List<ChecklistDraft> = emptyList(),
-    val categories: List<CategoryEntity> = emptyList(),
-    val photoPath: String? = null,
-    val isPhotoLoading: Boolean = false,
-    val photoError: String? = null,
-    val recognizedText: String = "",
-    val isRecognizing: Boolean = false,
-    val ocrError: String? = null,
-    val aiEvent: ExtractedEventDraft? = null,
-    val isAnalyzingPhoto: Boolean = false,
-    val aiError: String? = null,
-    val showVoiceSheet: Boolean = false,
-    val voiceTarget: VoiceTarget = VoiceTarget.TASK,
-    val voicePhase: VoicePhase = VoicePhase.IDLE,
-    val voiceText: String = "",
-    val voiceError: String? = null,
-    val voiceNotice: String? = null,
-    val autoStartAction: String? = null,
-    val adaptiveHint: String? = null,
-    val titleError: String? = null,
-    val errorMessage: String? = null,
-    val isSaving: Boolean = false,
-)
-
 sealed interface TaskEditorEvent {
-    data object Saved : TaskEditorEvent
-    data object Deleted : TaskEditorEvent
-    data object Closed : TaskEditorEvent
+    data object Close : TaskEditorEvent
+    data class Share(val intent: Intent, val askSent: Boolean) : TaskEditorEvent
 }
 
 @HiltViewModel
 class TaskEditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    private val tasksRepository: TasksRepository,
-    private val categoriesRepository: CategoriesRepository,
-    private val photoStorage: PhotoStorage,
-    private val ocrEngine: OcrEngine,
-    private val vlmEngine: VlmEngine,
-    private val shareDraftStore: ShareDraftStore,
-    private val speechRecognizer: GigaAmSpeechRecognizer,
+    private val tasks: TasksRepository,
+    categories: CategoriesRepository,
+    private val edits: TaskEdits,
+    private val files: PhotoStorage,
+    private val tools: CaptureTools,
+    private val ocr: OcrEngine,
+    private val vlm: VlmEngine,
+    private val ai: AiAnalyzer,
+    private val importer: ScheduleImporter,
+    private val drafts: ShareDraftStore,
+    private val speech: GigaAmSpeechRecognizer,
 ) : ViewModel() {
-
-    private val taskId: Long = savedStateHandle.get<Long>("taskId") ?: 0L
-    // Одноразовый запуск из App Shortcuts: сразу очищаем аргумент, чтобы после
-    // восстановления процесса голос/камера не открылись повторно.
-    private val launchAction: String = savedStateHandle.get<String>("action").orEmpty().also { action ->
-        if (action.isNotEmpty()) savedStateHandle["action"] = ""
-    }
-
-    private val _state = MutableStateFlow(TaskEditorUiState(isNew = taskId == 0L))
-    val state: StateFlow<TaskEditorUiState> = _state.asStateFlow()
-
-    private val eventsChannel = Channel<TaskEditorEvent>(Channel.BUFFERED)
-    val events: Flow<TaskEditorEvent> = eventsChannel.receiveAsFlow()
-
-    private var loadedTask: TaskWithCategory? = null
-    private var originalPhotoPath: String? = null
-    private val initialLoad = CompletableDeferred<Unit>()
-    private var voiceSession = 0
+    private val id = savedStateHandle.get<Long>("taskId") ?: 0L
+    private val action = savedStateHandle.get<String>("action").orEmpty().also { savedStateHandle["action"] = "" }
+    private val _state = MutableStateFlow(TaskEditorUiState(isNew = id == 0L))
+    val state = _state.asStateFlow()
+    private val channel = Channel<TaskEditorEvent>(Channel.BUFFERED)
+    val events = channel.receiveAsFlow()
+    private var original: TaskEntity? = null
+    private var originalPhoto: String? = null
+    private var originalVoice: String? = null
+    private var cachedLayout: Pair<String, String>? = null
+    private var undo: TaskEditorUiState? = null
+    private var existing = emptyList<TaskEntity>()
     private var voiceJob: Job? = null
+    private var voiceSession = 0
+    private var operation: Job? = null
 
     init {
         viewModelScope.launch {
-            categoriesRepository.observeCategories().collect { categories ->
-                _state.update { it.copy(categories = categories) }
-            }
+            categories.observeCategories().collect { list -> _state.update { it.copy(categories = list) } }
         }
-
         viewModelScope.launch {
             try {
-                if (taskId == 0L) {
+                if (id == 0L) {
+                    val active = tasks.observeTasks().first().map { it.task }.filterNot { it.isCompleted }
+                    val time = active.filter { it.dueAt != null }.maxByOrNull { it.updatedAt }
+                        ?.dueAt?.let { Instant.ofEpochMilli(it).atZone(DateUtils.zone).toLocalTime() }
+                    val category = active.mapNotNull { it.categoryId }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+                    val priority = active.groupingBy { it.priority }.eachCount().maxByOrNull { it.value }?.key
                     _state.update {
                         it.copy(
                             isLoading = false,
-                            autoStartAction = launchAction.takeIf { action ->
-                                action == EDITOR_ACTION_VOICE || action == EDITOR_ACTION_PHOTO
-                            },
+                            autoStartAction = action.takeIf { a -> a == EDITOR_ACTION_VOICE || a == EDITOR_ACTION_PHOTO },
+                            categoryId = category, priority = priority?.let(TaskPriority::fromValue) ?: it.priority,
+                            dueTime = time ?: it.dueTime,
                         )
                     }
-                    applyAdaptiveDefaults()
-                    return@launch
+                    if (action == "share") drafts.draft.value?.let {
+                        drafts.consume()
+                        importShared(it)
+                    }
+                } else {
+                    val task = tasks.getTask(id)?.task ?: return@launch channel.send(TaskEditorEvent.Close)
+                    val list = tasks.observeChecklist(id).first()
+                    original = task
+                    originalVoice = task.voicePath
+                    originalPhoto = tasks.observeAttachments(id).first().firstOrNull()?.uri
+                    _state.update { it.withTask(task, list, originalPhoto) }
                 }
-
-                val task = tasksRepository.observeTask(taskId).first()
-                if (task == null) {
-                    eventsChannel.send(TaskEditorEvent.Closed)
-                    return@launch
-                }
-
-                val checklist = tasksRepository.observeChecklist(taskId).first()
-                val attachment = tasksRepository.observeAttachments(taskId).first().firstOrNull()
-                loadedTask = task
-                originalPhotoPath = attachment?.uri
-                val due = task.task.dueAt?.let {
-                    Instant.ofEpochMilli(it).atZone(DateUtils.zone)
-                }
-
-                _state.update {
-                    it.copy(
-                        isNew = false,
-                        isLoading = false,
-                        title = task.task.title,
-                        notes = task.task.notes,
-                        categoryId = task.task.categoryId,
-                        priority = TaskPriority.fromValue(task.task.priority),
-                        dueDate = due?.toLocalDate(),
-                        dueTime = due?.toLocalTime() ?: LocalTime.of(9, 0),
-                        recurrence = RecurrenceUnit.fromValue(task.task.recurrenceUnit),
-                        reminderOffsets = ReminderOffsets.parse(task.task.reminderOffsets),
-                        checklist = checklist.map { item ->
-                            ChecklistDraft(id = item.id, text = item.text, isDone = item.isDone)
-                        },
-                        photoPath = attachment?.uri,
-                        recognizedText = task.task.recognizedText,
-                    )
-                }
-            } finally {
-                initialLoad.complete(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(isLoading = false, errorMessage = "Не удалось открыть задачу") }
             }
         }
     }
 
-    init {
-        viewModelScope.launch {
-            initialLoad.await()
-            shareDraftStore.draft.collect { draft ->
-                if (draft == null) return@collect
-                if (taskId != 0L) return@collect
-                shareDraftStore.consume()
-                applyShareDraft(draft)
-            }
-        }
+    private fun edit(block: (TaskEditorUiState) -> TaskEditorUiState) {
+        if (state.value.isSaving) return
+        undo = null
+        _state.update { block(it).copy(canUndo = false, notice = null, errorMessage = null) }
     }
 
-    fun setTitle(value: String) {
-        _state.update { it.copy(title = value, titleError = null) }
+    private fun suggest(message: String, block: (TaskEditorUiState) -> TaskEditorUiState) {
+        val before = state.value.copy(showVoiceSheet = false, voicePhase = VoicePhase.IDLE,
+            voiceText = "", voiceError = null, review = emptyList(), canUndo = false, progress = null)
+        val next = block(before)
+        undo = before
+        _state.value = next.copy(canUndo = true, notice = message, errorMessage = null)
     }
 
-    fun setNotes(value: String) {
-        _state.update { it.copy(notes = value) }
+    fun undoFill() {
+        val old = undo ?: return
+        _state.update { old.copy(categories = it.categories, notice = "Изменения отменены") }
+        undo = null
     }
 
-    fun onVoicePermissionDenied() {
-        _state.update {
-            it.copy(voiceError = "Без доступа к микрофону голосовой ввод недоступен")
-        }
+    fun setTitle(value: String) = edit { it.copy(title = value, titleError = null) }
+    fun setNotes(value: String) = edit { it.copy(notes = value) }
+    fun setPriority(value: TaskPriority) = edit { it.copy(priority = value) }
+    fun setCategory(id: Long?) = edit { it.copy(categoryId = id) }
+    fun setDueDate(date: LocalDate?) = edit {
+        if (date == null) it.copy(dueDate = null, recurrence = RecurrenceUnit.NONE, until = null,
+            endTime = null, reminderOffsets = emptySet(), escalationMinutes = 0)
+        else it.copy(dueDate = date)
+    }
+    fun setDueTime(time: LocalTime) = edit { it.copy(dueTime = time) }
+    fun setEndTime(time: LocalTime?) = edit { it.copy(endTime = time) }
+    fun setUntil(date: LocalDate?) = edit { it.copy(until = date) }
+    fun setEscalation(minutes: Int) = edit { it.copy(escalationMinutes = minutes) }
+    fun consumeAutoStartAction() = _state.update { it.copy(autoStartAction = null) }
+    fun clearMessage() = _state.update { it.copy(errorMessage = null) }
+    fun reportError(message: String) = _state.update { it.copy(errorMessage = message) }
+    fun markShared() = edit { it.copy(sharedAt = System.currentTimeMillis()) }
+
+    fun setRecurrence(value: RecurrenceUnit) = edit {
+        val date = it.dueDate ?: LocalDate.now()
+        it.copy(
+            recurrence = value,
+            dueDate = when (value) {
+                RecurrenceUnit.NONE -> it.dueDate
+                RecurrenceUnit.WEEKDAYS -> ReminderSchedule.firstWeekdayOnOrAfter(date)
+                else -> date
+            },
+            until = it.until.takeUnless { value == RecurrenceUnit.NONE },
+        )
     }
 
-    /**
-     * Запускает офлайн-распознавание GigaAM и затем гибридный разбор сказанного.
-     * При [VoiceTarget.DESCRIPTION] распознанный текст дописывается в «Описание»
-     * (или применяется команда вроде «очисти описание») без разбора задачи.
-     */
-    fun startVoiceInput(target: VoiceTarget = VoiceTarget.TASK) {
-        if (_state.value.voicePhase != VoicePhase.IDLE || voiceJob?.isActive == true) return
-        if (!speechRecognizer.hasPermission()) {
-            onVoicePermissionDenied()
-            return
-        }
-        Log.i(TAG, "Voice input start target=$target")
-        val session = ++voiceSession
-        _state.update {
-            it.copy(
-                showVoiceSheet = true,
-                voiceTarget = target,
-                voicePhase = VoicePhase.LOADING,
-                voiceText = "",
-                voiceError = null,
+    fun setTemplate(template: String) = suggest("Шаблон: $template") { current ->
+        val study = current.categories.firstOrNull { it.name.equals("Учёба", true) }?.id
+        when (template) {
+            "Пара" -> current.copy(categoryId = study ?: current.categoryId,
+                dueDate = current.dueDate ?: LocalDate.now(), recurrence = RecurrenceUnit.WEEKLY,
+                reminderOffsets = setOf(15))
+            "Дедлайн" -> current.copy(categoryId = study ?: current.categoryId,
+                dueDate = current.dueDate ?: LocalDate.now().plusDays(1), priority = TaskPriority.HIGH,
+                recurrence = RecurrenceUnit.NONE, until = null, reminderOffsets = setOf(1440, 60))
+            else -> current.copy(
+                title = current.title.ifBlank { "$template: " },
+                dueDate = current.dueDate ?: LocalDate.now(), recurrence = RecurrenceUnit.YEARLY,
+                until = null, reminderOffsets = setOf(7 * 1440),
             )
         }
-        voiceJob = viewModelScope.launch {
+    }
+
+    fun toggleReminderOffset(minutes: Int) {
+        if (minutes !in 1..ReminderOffsets.MAX_OFFSET_MINUTES) return
+        val offsets = state.value.reminderOffsets
+        if (minutes !in offsets && offsets.size >= ReminderOffsets.MAX_EXTRA_REMINDERS) {
+            return reportError("Можно выбрать до трёх дополнительных напоминаний")
+        }
+        edit { it.copy(reminderOffsets = if (minutes in offsets) offsets - minutes else offsets + minutes) }
+    }
+
+    fun setEarlyDays(days: Int) = edit {
+        it.copy(reminderOffsets = (it.reminderOffsets.filter { m -> m < 1440 }.take(2) + days * 1440).toSet())
+    }
+
+    fun applyHint(hint: ScheduleHint) {
+        if (hint.date == null && state.value.dueDate == null) return reportError("Сначала выберите дату срока")
+        suggest("Дата и напоминания обновлены") { current ->
+            current.copy(
+                dueDate = hint.date ?: current.dueDate, dueTime = hint.time ?: current.dueTime,
+                title = hint.remainingTitle.ifBlank { current.title },
+                reminderOffsets = current.reminderOffsets + listOfNotNull(hint.offsetMinutes),
+            )
+        }
+    }
+
+    fun addChecklistItem() = edit { it.copy(checklist = it.checklist + ChecklistDraft()) }
+
+    /** Photo-to-checklist: only a real list structure counts, and the user can undo the fill. */
+    fun checklistFromPhoto() = runAction("Ищу список на фото…") {
+        val path = state.value.photoPath ?: return@runAction
+        val text = state.value.recognizedText.takeIf { it.isNotBlank() } ?: layout(path)
+        val found = ChecklistExtractor.extractTextList(text).items
+        require(found.isNotEmpty()) { "На фото не найден список. Добавьте пункты вручную." }
+        val existingItems = state.value.checklist.map { it.text.trim().lowercase() }.toSet()
+        val fresh = found.filter { it.trim().lowercase() !in existingItems }
+        require(fresh.isNotEmpty()) { "Пункты с фото уже есть в чек-листе" }
+        suggest("Добавлено в чек-лист: ${fresh.size}") { current ->
+            current.copy(checklist = current.checklist + fresh.map { ChecklistDraft(it) })
+        }
+    }
+
+    fun changeItem(index: Int, item: ChecklistDraft?) = edit { current ->
+        current.copy(checklist = current.checklist.mapIndexedNotNull { i, old -> if (index == i) item else old })
+    }
+
+    fun setVoicePath(path: String?) {
+        val previous = state.value.voicePath
+        if (previous != originalVoice && previous != path) files.deleteRecording(previous)
+        edit { it.copy(voicePath = path) }
+    }
+
+    fun newPhotoFile(): File = files.newPhotoFile()
+    fun onPhotoCaptured(file: File) = setPhoto(file.absolutePath)
+    fun removePhoto() = setPhoto(null)
+    private fun setPhoto(path: String?) {
+        val old = state.value.photoPath
+        if (old != null && old != originalPhoto && old != path) files.delete(old)
+        cachedLayout = null
+        edit { it.copy(photoPath = path, recognizedText = "", review = emptyList(), analysisStatus = null) }
+    }
+
+    private fun runAction(progress: String, block: suspend () -> Unit) {
+        if (state.value.busy || operation?.isActive == true) return
+        operation = viewModelScope.launch {
+            _state.update { it.copy(progress = progress, errorMessage = null) }
             try {
-                val spoken = speechRecognizer.recognize(
-                    onReady = {
-                        if (session == voiceSession) {
-                            _state.update { state ->
-                                if (state.voicePhase == VoicePhase.LOADING) {
-                                    state.copy(voicePhase = VoicePhase.LISTENING)
-                                } else {
-                                    state
-                                }
-                            }
-                        }
-                    },
-                    onPartial = { partial ->
-                        if (session == voiceSession && partial.isNotBlank()) {
-                            _state.update { state ->
-                                if (state.voicePhase == VoicePhase.LOADING ||
-                                    state.voicePhase == VoicePhase.LISTENING
-                                ) {
-                                    state.copy(voicePhase = VoicePhase.LISTENING, voiceText = partial)
-                                } else {
-                                    state
-                                }
-                            }
-                        }
-                    },
-                    onDecoding = {
-                        if (session == voiceSession) {
-                            _state.update { state ->
-                                if (state.voicePhase == VoicePhase.LISTENING) {
-                                    state.copy(
-                                        voicePhase = VoicePhase.PROCESSING,
-                                        voiceText = "",
-                                        voiceError = null,
-                                    )
-                                } else {
-                                    state
-                                }
-                            }
-                        }
-                    },
-                )
-                if (session != voiceSession) return@launch
-                val text = spoken.trim()
-                if (text.isBlank()) {
-                    _state.update {
-                        it.copy(
-                            voicePhase = VoicePhase.IDLE,
-                            voiceText = "",
-                            voiceError = "Не удалось распознать речь. Попробуйте ещё раз.",
-                        )
-                    }
-                    return@launch
-                }
-                val normalized = SpokenTextNormalizer.normalize(text).trim().ifBlank { text }
-                _state.update {
-                    it.copy(
-                        voicePhase = VoicePhase.PROCESSING,
-                        voiceText = normalized,
-                        voiceError = null,
-                    )
-                }
-                processVoiceText(session, normalized, target)
+                block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Voice recognition failed", e)
-                if (session == voiceSession) {
-                    _state.update {
-                        it.copy(
-                            voicePhase = VoicePhase.IDLE,
-                            voiceError = e.message ?: "Не удалось распознать речь",
-                        )
-                    }
+                reportError(e.message?.take(220) ?: "Не удалось выполнить действие")
+            } finally {
+                _state.update { it.copy(progress = null) }
+            }
+        }
+    }
+
+    fun cancelAction() { operation?.cancel() }
+    fun importPhoto(uri: Uri) = runAction("Добавляю фото…") { setPhoto(files.importFromUri(uri).path) }
+
+    private fun importShared(draft: ShareDraft) = runAction("Получаю данные…") {
+        val text = draft.text.orEmpty().trim()
+        if (text.isNotBlank()) {
+            val first = text.lineSequence().first().trim().take(TaskTitleValidator.MAX_LENGTH)
+            val isLink = first.startsWith("https://") || first.startsWith("http://")
+            val title = if (isLink) "Открыть ссылку" else first
+            val notes = if (isLink) text else text.removePrefix(first).trim()
+            edit { it.copy(title = title, notes = notes) }
+        }
+        draft.imageUri?.let { setPhoto(files.importFromUri(Uri.parse(it)).path) }
+        if (text.isNotBlank() && draft.imageUri == null) {
+            val classes = StudySchedule.parse(text)
+            if (classes.isNotEmpty()) presentSchedule(classes, "Расписание из сообщения")
+        }
+    }
+
+    fun scanCode(taken: File? = null) = runAction("Сканирую код…") {
+        val path = taken?.path ?: state.value.photoPath ?: error("Добавьте фото с кодом")
+        try {
+            val code = tools.readCode(path)
+            suggest("Код добавлен в описание") { it.copy(notes = appendDistinct(it.notes, code)) }
+        } finally {
+            if (taken != null) files.delete(taken.path)
+        }
+    }
+
+    private fun context() = ExtractionContext(categories = state.value.categories.map { it.name })
+
+    private suspend fun layout(path: String): String {
+        cachedLayout?.takeIf { it.first == path }?.let { return it.second }
+        val result = ocr.recognize(path).text
+        if (state.value.photoPath != path) throw CancellationException()
+        cachedLayout = path to result
+        _state.update { it.copy(recognizedText = result) }
+        return result
+    }
+
+    fun analyzePhoto() = runAction("Читаю фото…") {
+        val path = state.value.photoPath ?: return@runAction
+        val text = layout(path)
+        _state.update { it.copy(progress = "Ищу события…") }
+        val result = ai.analyze(path, text, context())
+        if (state.value.photoPath != path) return@runAction
+        // A provider error in online-only mode must never turn into a local timetable.
+        if (!result.offline && result.events.isEmpty()) error(result.status)
+        val classes = if (result.offline) StudySchedule.parse(text) else emptyList()
+        if (classes.size >= 2 && classes.size > result.events.size) {
+            val hint = if (classes.size > 10) " С фото показаны первые 10 занятий. Для остальных импортируйте файл." else ""
+            presentSchedule(classes.take(10), result.status + hint)
+        } else {
+            present(result.events, result.status)
+        }
+    }
+
+    fun sendToChatGpt(includePhoto: Boolean) = runAction("Готовлю запрос…") {
+        val path = state.value.photoPath ?: error("Добавьте фото")
+        val prompt = ai.manualPrompt(layout(path), context())
+        channel.send(TaskEditorEvent.Share(tools.share(prompt, path.takeIf { includePhoto }, true), false))
+    }
+
+    fun pasteManual(json: String) = runAction("Проверяю ответ…") {
+        val path = state.value.photoPath ?: error("Добавьте фото")
+        require(json.length in 2..64_000) { "Проверьте размер ответа" }
+        val parsed = ai.parseManual(json, layout(path), context())
+        present(parsed, "ChatGPT · ручной импорт", reviewAll = true)
+    }
+
+    fun share(includePhoto: Boolean) = runAction("Готовлю напоминание…") {
+        val current = state.value
+        require(current.title.isNotBlank()) { "Введите название" }
+        val message = buildString {
+            appendLine(current.title.trim())
+            current.dueDate?.let { date ->
+                append("${formatDateWithYear(date)}, ${current.dueTime.format(CLOCK)}")
+                current.endTime?.let { append("–${it.format(CLOCK)}") }
+                appendLine()
+            }
+            if (current.notes.isNotBlank()) appendLine(current.notes.trim())
+            current.checklist.filterNot { it.text.isBlank() }.forEach {
+                appendLine((if (it.isDone) "✓ " else "• ") + it.text)
+            }
+        }.trim()
+        channel.send(TaskEditorEvent.Share(tools.share(message, current.photoPath.takeIf { includePhoto }, false), true))
+    }
+
+    fun importSchedule(uri: Uri) = runAction("Читаю расписание…") {
+        presentSchedule(importer.read(uri), "Импорт расписания", fromFile = true)
+    }
+
+    private suspend fun presentSchedule(entries: List<ImportedClass>, status: String, fromFile: Boolean = false) {
+        val limit = StudySchedule.MAX_ENTRIES
+        val hint = if (entries.size == limit) " Лимит — $limit занятий. Проверьте, все ли занятия попали в список." else ""
+        present(entries.map { it.event }, status + hint, reviewAll = true,
+            until = entries.associate { it.event to it.until }, fromFile = fromFile)
+    }
+
+    private suspend fun present(
+        results: List<EventExtraction>,
+        status: String,
+        reviewAll: Boolean = false,
+        until: Map<EventExtraction, LocalDate?> = emptyMap(),
+        fromFile: Boolean = false,
+    ) {
+        require(results.isNotEmpty()) { "Не удалось найти события. Уточните дату или попробуйте другой снимок." }
+        existing = tasks.observeTasks().first().map { it.task }
+        val rows = results.reviewItems(existing).map { it.copy(until = until[it.event]) }
+        _state.update { it.copy(analysisStatus = status, notice = null) }
+        if (rows.size == 1 && !reviewAll && !state.value.hasContent && rows.first().duplicate == null) {
+            suggest("Проверьте поля перед сохранением") { it.withEvent(rows.single()) }
+        } else {
+            _state.update { it.copy(review = rows, reviewFromFile = fromFile) }
+        }
+    }
+
+    fun changeReview(index: Int, item: ReviewItem) {
+        val match = item.event.matchingTask(existing)
+        val updated = if (item.duplicate == match) item else item.copy(duplicate = match, merge = false, selected = match == null)
+        _state.update { s ->
+            s.copy(review = s.review.mapIndexed { i, old -> if (i == index) updated else old }, errorMessage = null)
+        }
+    }
+
+    fun dismissReview() {
+        if (!state.value.isSaving) _state.update { it.copy(review = emptyList(), errorMessage = null) }
+    }
+
+    fun useFirst() {
+        val first = state.value.review.firstOrNull() ?: return
+        suggest("Поля заполнены. Проверьте дату и время") { it.withEvent(first) }
+    }
+
+    fun saveSelected() {
+        val current = state.value
+        if (current.busy || !current.canSaveSelection) return
+        persist {
+            val base = TaskEditorUiState(
+                isLoading = false, categories = current.categories, dueTime = current.dueTime,
+                photoPath = current.photoPath.takeUnless { current.reviewFromFile },
+                recognizedText = if (current.reviewFromFile) "" else current.recognizedText,
+            )
+            val writes = current.selected.map { item ->
+                val target = item.duplicate.takeIf { item.merge }
+                base.withEvent(item).asWrite(target, target != null)
+            }
+            edits.save(writes, copyPhotos = true)
+            if (current.hasContent || (current.reviewFromFile && current.photoPath != null)) {
+                _state.update { it.copy(review = emptyList(), isSaving = false, notice = "Исходная форма сохранена без изменений") }
+            } else {
+                if (current.photoPath != originalPhoto) files.delete(current.photoPath)
+                channel.send(TaskEditorEvent.Close)
+            }
+        }
+    }
+
+    fun onVoicePermissionDenied() = reportError("Для голосового ввода разрешите доступ к микрофону")
+
+    fun startVoiceInput() {
+        if (voiceJob?.isActive == true || state.value.isSaving || state.value.progress != null) return
+        if (!speech.hasPermission()) return onVoicePermissionDenied()
+        val session = ++voiceSession
+        _state.update {
+            it.copy(showVoiceSheet = true, voicePhase = VoicePhase.LOADING, voiceText = "",
+                voiceError = null, errorMessage = null)
+        }
+        voiceJob = viewModelScope.launch {
+            try {
+                val spoken = speech.recognize(
+                    onReady = { if (session == voiceSession) _state.update { it.copy(voicePhase = VoicePhase.LISTENING) } },
+                    onPartial = { partial ->
+                        if (session == voiceSession && partial.isNotBlank()) _state.update { it.copy(voiceText = partial) }
+                    },
+                    onDecoding = {
+                        if (session == voiceSession) _state.update { it.copy(voicePhase = VoicePhase.PROCESSING) }
+                    },
+                )
+                if (session != voiceSession) return@launch
+                val text = SpokenTextNormalizer.normalize(spoken).trim()
+                require(text.isNotBlank()) { "Не удалось распознать речь. Попробуйте ещё раз." }
+                _state.update { it.copy(voicePhase = VoicePhase.PROCESSING, voiceText = text) }
+                val command = VoiceEditParser.parse(text)
+                if (command != null && command.hasChanges && (state.value.hasContent || command.hasDescriptionChanges)) {
+                    suggest("Команда применена к черновику") { it.withCommand(command) }
+                } else {
+                    val event = vlm.extractEvent(text, context())
+                    if (session != voiceSession) return@launch
+                    _state.update { it.copy(showVoiceSheet = false, voiceText = "", voicePhase = VoicePhase.IDLE) }
+                    present(listOf(event), "Офлайн · GigaAM")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (session == voiceSession) _state.update {
+                    it.copy(voicePhase = VoicePhase.IDLE, voiceError = e.message ?: "Не удалось разобрать речь")
                 }
             } finally {
                 if (session == voiceSession) voiceJob = null
@@ -340,746 +473,90 @@ class TaskEditorViewModel @Inject constructor(
         }
     }
 
-    /** Ручная остановка записи: уже сказанное сразу уходит на распознавание. */
     fun stopVoiceInput() {
-        when (_state.value.voicePhase) {
-            VoicePhase.LISTENING -> speechRecognizer.stop()
-            VoicePhase.LOADING -> cancelVoiceInput()
-            else -> Unit
-        }
+        if (state.value.voicePhase == VoicePhase.LISTENING) speech.stop()
     }
 
-    /** Закрытие шита или отмена: аудио и разбор прерываются без применения полей. */
     fun cancelVoiceInput() {
         voiceSession++
-        speechRecognizer.cancel()
         voiceJob?.cancel()
+        if (voiceJob != null) speech.cancel()
         voiceJob = null
-        _state.update {
-            it.copy(
-                showVoiceSheet = false,
-                voiceTarget = VoiceTarget.TASK,
-                voicePhase = VoicePhase.IDLE,
-                voiceText = "",
-                voiceError = null,
-            )
-        }
-    }
-
-    private suspend fun processVoiceText(
-        session: Int,
-        text: String,
-        target: VoiceTarget = VoiceTarget.TASK,
-    ) {
-        try {
-            val today = LocalDate.now()
-            val current = _state.value
-            val command = VoiceEditParser.parse(text, today)
-            Log.i(TAG, "Voice input text target=$target: «$text»")
-
-            // Микрофон у поля «Описание»: распознанный текст сразу дописывается
-            // в описание; команды «очисти описание» / «измени описание на…»
-            // тоже понимаем. Задачу при этом не разбираем.
-            if (target == VoiceTarget.DESCRIPTION) {
-                if (session != voiceSession) return
-                _state.update { state ->
-                    val (next, notice) = if (command != null && command.hasDescriptionChanges) {
-                        applyVoiceEdit(state, command, today)
-                    } else {
-                        state.copy(notes = appendDescription(state.notes, text)) to
-                            "Голосом добавлено в описание"
-                    }
-                    next.copy(
-                        showVoiceSheet = false,
-                        voiceTarget = VoiceTarget.TASK,
-                        voicePhase = VoicePhase.IDLE,
-                        voiceText = "",
-                        voiceError = null,
-                        voiceNotice = notice,
-                    )
-                }
-                return
-            }
-
-            // Команды редактирования понимаем только для уже заполненной задачи,
-            // чтобы «напомни завтра в 10 позвонить маме» в пустой форме не осталось
-            // без названия. Команды про описание работают и в пустой форме.
-            val hasContent = current.title.isNotBlank() ||
-                (!current.isNew && (current.dueDate != null || current.notes.isNotBlank()))
-            if (command != null && command.hasChanges && (hasContent || command.hasDescriptionChanges)) {
-                if (session != voiceSession) return
-                _state.update { state ->
-                    val (updated, notice) = applyVoiceEdit(state, command, today)
-                    updated.copy(
-                        showVoiceSheet = false,
-                        voiceTarget = VoiceTarget.TASK,
-                        voicePhase = VoicePhase.IDLE,
-                        voiceText = "",
-                        voiceError = null,
-                        voiceNotice = notice,
-                    )
-                }
-                return
-            }
-            val result = vlmEngine.extractEvent(
-                ocrText = text,
-                context = ExtractionContext(
-                    categories = _state.value.categories.map { it.name },
-                    today = today,
-                ),
-            )
-            if (session != voiceSession) return
-            _state.update { state ->
-                applyExtraction(state, result, source = "голос").copy(
-                    showVoiceSheet = false,
-                    voiceTarget = VoiceTarget.TASK,
-                    voicePhase = VoicePhase.IDLE,
-                    voiceText = "",
-                    voiceError = null,
-                    voiceNotice = null,
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Voice analysis failed", e)
-            if (session == voiceSession) {
-                _state.update {
-                    it.copy(
-                        voicePhase = VoicePhase.IDLE,
-                        voiceError = e.message ?: "Не удалось разобрать сказанное",
-                    )
-                }
-            }
-        }
-    }
-
-    fun setCategory(categoryId: Long?) {
-        _state.update { it.copy(categoryId = categoryId) }
-    }
-
-    fun setPriority(priority: TaskPriority) {
-        _state.update { it.copy(priority = priority) }
-    }
-
-    fun setDueDate(date: LocalDate?) {
-        _state.update { it.copy(dueDate = date) }
-    }
-
-    fun setDueTime(time: LocalTime) {
-        _state.update { it.copy(dueTime = time) }
-    }
-
-    fun setRecurrence(recurrence: RecurrenceUnit) {
-        _state.update { current ->
-            val date = current.dueDate ?: defaultAnchorDate(recurrence)
-            val adjusted = if (recurrence == RecurrenceUnit.WEEKDAYS && date != null &&
-                isWeekend(date.dayOfWeek)
-            ) {
-                ReminderSchedule.firstWeekdayOnOrAfter(date)
-            } else {
-                date
-            }
-            current.copy(recurrence = recurrence, dueDate = adjusted)
-        }
-    }
-
-    private fun isWeekend(day: DayOfWeek): Boolean =
-        day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY
-
-    /** Включает или выключает дополнительное напоминание за [minutes] минут до срока. */
-    fun toggleReminderOffset(minutes: Int) {
-        if (minutes !in 1..ReminderOffsets.MAX_OFFSET_MINUTES) return
-        _state.update { current ->
-            val updated = if (minutes in current.reminderOffsets) {
-                current.reminderOffsets - minutes
-            } else {
-                current.reminderOffsets + minutes
-            }
-            current.copy(reminderOffsets = updated)
-        }
-    }
-
-    fun consumeAutoStartAction() {
-        _state.update { if (it.autoStartAction == null) it else it.copy(autoStartAction = null) }
-    }
-
-    private fun defaultAnchorDate(recurrence: RecurrenceUnit): LocalDate? = when (recurrence) {
-        RecurrenceUnit.NONE -> null
-        RecurrenceUnit.WEEKDAYS -> ReminderSchedule.firstWeekdayOnOrAfter(LocalDate.now())
-        else -> LocalDate.now()
-    }
-
-    private fun applyVoiceEdit(
-        state: TaskEditorUiState,
-        command: VoiceEditCommand,
-        today: LocalDate,
-    ): Pair<TaskEditorUiState, String> {
-        val changes = ArrayList<String>()
-        var date = command.date ?: state.dueDate
-        val time = command.time ?: state.dueTime
-        var recurrence = state.recurrence
-
-        command.recurrence?.let {
-            recurrence = it
-            changes += "повторение: ${it.label}"
-        }
-        if (command.clearRecurrence) {
-            recurrence = RecurrenceUnit.NONE
-            changes += "повторение убрано"
-        }
-        if (command.date != null) {
-            changes += "дата: ${formatDateWithYear(command.date)}"
-        }
-        if (command.recurrence != null && date == null) {
-            date = when (command.recurrence) {
-                RecurrenceUnit.WEEKDAYS -> ReminderSchedule.firstWeekdayOnOrAfter(today)
-                else -> today
-            }
-            changes += "дата: ${formatDateWithYear(date)}"
-        }
-        if (command.time != null && date == null) {
-            date = today
-            changes += "дата: ${formatDateWithYear(today)}"
-        }
-        if (date != null && recurrence == RecurrenceUnit.WEEKDAYS && isWeekend(date.dayOfWeek)) {
-            date = ReminderSchedule.firstWeekdayOnOrAfter(date)
-        }
-        if (command.time != null) {
-            changes += "время: ${command.time.format(TIME_FORMAT)}"
-        }
-
-        var offsets = state.reminderOffsets
-        command.addOffsetMinutes?.let { minutes ->
-            offsets = offsets + minutes
-            changes += "напоминание ${ReminderOffsets.labelLower(minutes)} до срока"
-        }
-        command.removeOffsetMinutes?.let { minutes ->
-            offsets = offsets - minutes
-            changes += "убрано напоминание ${ReminderOffsets.labelLower(minutes)} до срока"
-        }
-        if (command.clearOffsets) {
-            offsets = emptySet()
-            changes += "дополнительные напоминания убраны"
-        }
-
-        val title = command.title?.take(TaskTitleValidator.MAX_LENGTH) ?: state.title
-        command.title?.let { changes += "название: $title" }
-
-        var notes = state.notes.take(MAX_NOTES_LENGTH)
-        command.description?.let { value ->
-            notes = value.take(MAX_NOTES_LENGTH)
-            changes += if (notes.isBlank()) "описание очищено" else "описание изменено"
-        }
-        command.appendDescription?.let { addition ->
-            notes = appendDescription(notes, addition).take(MAX_NOTES_LENGTH)
-            changes += "описание дополнено"
-        }
-        if (command.clearDescription && notes.isNotBlank()) {
-            notes = ""
-            changes += "описание очищено"
-        }
-
-        val updated = state.copy(
-            title = title,
-            notes = notes,
-            dueDate = date,
-            dueTime = time,
-            recurrence = recurrence,
-            reminderOffsets = offsets,
-            titleError = null,
-        )
-        val notice = if (changes.isEmpty()) {
-            "Голосовая команда не изменила задачу"
-        } else {
-            "Голосом: " + changes.joinToString(", ")
-        }
-        return updated to notice
-    }
-
-    fun addChecklistItem() {
-        _state.update { it.copy(checklist = it.checklist + ChecklistDraft()) }
-    }
-
-    fun setChecklistText(index: Int, text: String) {
-        _state.update { current ->
-            current.copy(
-                checklist = current.checklist.mapIndexed { i, item ->
-                    if (i == index) item.copy(text = text) else item
-                },
-            )
-        }
-    }
-
-    fun setChecklistDone(index: Int, done: Boolean) {
-        _state.update { current ->
-            current.copy(
-                checklist = current.checklist.mapIndexed { i, item ->
-                    if (i == index) item.copy(isDone = done) else item
-                },
-            )
-        }
-    }
-
-    fun removeChecklistItem(index: Int) {
-        _state.update { current ->
-            current.copy(
-                checklist = current.checklist.filterIndexed { i, _ -> i != index },
-            )
-        }
-    }
-
-    fun newPhotoFile(): File = photoStorage.newPhotoFile()
-
-    fun onPhotoCaptured(file: File) {
-        applyPhoto(file.absolutePath)
-    }
-
-    fun importPhoto(uri: Uri) {
-        if (_state.value.isPhotoLoading) return
-        viewModelScope.launch {
-            _state.update { it.copy(isPhotoLoading = true, photoError = null) }
-            try {
-                val file = photoStorage.importFromUri(uri)
-                applyPhoto(file.absolutePath)
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(photoError = e.message ?: "Не удалось добавить фотографию")
-                }
-            } finally {
-                _state.update { it.copy(isPhotoLoading = false) }
-            }
-        }
-    }
-
-    fun removePhoto() {
-        val current = _state.value.photoPath
-        if (current != null && current != originalPhotoPath) {
-            photoStorage.delete(current)
-        }
-        _state.update { it.copy(photoPath = null, photoError = null, aiEvent = null, aiError = null) }
-    }
-
-    private fun applyPhoto(path: String) {
-        val previous = _state.value.photoPath
-        if (previous != null && previous != originalPhotoPath && previous != path) {
-            photoStorage.delete(previous)
-        }
-        _state.update {
-            it.copy(
-                photoPath = path,
-                photoError = null,
-                recognizedText = "",
-                ocrError = null,
-                aiEvent = null,
-                aiError = null,
-            )
-        }
-    }
-
-    fun recognizePhoto() {
-        val path = _state.value.photoPath ?: return
-        if (_state.value.isRecognizing) return
-        viewModelScope.launch {
-            _state.update { it.copy(isRecognizing = true, ocrError = null) }
-            try {
-                val result = ocrEngine.recognize(path)
-                _state.update { current ->
-                    if (current.photoPath != path) {
-                        current.copy(isRecognizing = false)
-                    } else if (result.isEmpty) {
-                        current.copy(
-                            isRecognizing = false,
-                            ocrError = "Не удалось найти текст на фотографии",
-                        )
-                    } else {
-                        val lines = result.text.lines().filter { it.isNotBlank() }
-                        val autoTitle = if (current.title.isBlank()) {
-                            lines.firstOrNull()?.take(TaskTitleValidator.MAX_LENGTH).orEmpty()
-                        } else {
-                            current.title
-                        }
-                        val autoNotes = if (current.notes.isBlank() && lines.size > 1) {
-                            lines.drop(1).joinToString("\n")
-                        } else {
-                            current.notes
-                        }
-                        current.copy(
-                            isRecognizing = false,
-                            recognizedText = result.text,
-                            title = autoTitle,
-                            notes = autoNotes,
-                            titleError = null,
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        isRecognizing = false,
-                        ocrError = e.message ?: "Не удалось распознать текст",
-                    )
-                }
-            }
-        }
-    }
-
-    fun applyRecognizedTitle() {
-        val firstLine = _state.value.recognizedText
-            .lines()
-            .firstOrNull { it.isNotBlank() }
-            ?: return
-        _state.update {
-            it.copy(
-                title = firstLine.take(TaskTitleValidator.MAX_LENGTH),
-                titleError = null,
-            )
-        }
-    }
-
-    fun applyRecognizedNotes() {
-        val text = _state.value.recognizedText
-        if (text.isBlank()) return
-        _state.update { it.copy(notes = text) }
-    }
-
-    fun analyzePhoto() {
-        val path = _state.value.photoPath ?: return
-        val current = _state.value
-        if (current.isAnalyzingPhoto || current.isRecognizing) return
-        viewModelScope.launch {
-            _state.update { it.copy(isAnalyzingPhoto = true, aiError = null, ocrError = null) }
-            try {
-                val ocrText = current.recognizedText.ifBlank {
-                    val ocr = ocrEngine.recognize(path)
-                    _state.update { state ->
-                        if (state.photoPath != path) state
-                        else state.copy(recognizedText = ocr.text, ocrError = null)
-                    }
-                    ocr.text
-                }
-                if (ocrText.isBlank()) {
-                    _state.update { state ->
-                        if (state.photoPath != path) state.copy(isAnalyzingPhoto = false)
-                        else state.copy(
-                            isAnalyzingPhoto = false,
-                            aiError = "На фото не найден текст для анализа",
-                        )
-                    }
-                    return@launch
-                }
-                val result = vlmEngine.extractEvent(
-                    ocrText = ocrText,
-                    context = ExtractionContext(
-                        categories = _state.value.categories.map { it.name },
-                        today = LocalDate.now(),
-                    ),
-                )
-                _state.update { state ->
-                    if (state.photoPath != path) {
-                        state.copy(isAnalyzingPhoto = false)
-                    } else {
-                        applyExtraction(state, result, source = "фото")
-                            .copy(isAnalyzingPhoto = false)
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("SnapTaskEditor", "Photo analysis failed", e)
-                _state.update { state ->
-                    if (state.photoPath != path) {
-                        state.copy(isAnalyzingPhoto = false)
-                    } else {
-                        state.copy(
-                            isAnalyzingPhoto = false,
-                            aiError = e.message ?: "Не удалось проанализировать фотографию",
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun applyAiTitle() {
-        val title = _state.value.aiEvent?.title?.trim().orEmpty()
-        if (title.isBlank()) return
-        _state.update {
-            it.copy(
-                title = title.take(TaskTitleValidator.MAX_LENGTH),
-                titleError = null,
-            )
-        }
-    }
-
-    fun applyAiNotes() {
-        val description = _state.value.aiEvent?.description?.trim().orEmpty()
-        if (description.isBlank()) return
-        _state.update { state ->
-            val notes = if (state.notes.isBlank()) {
-                description
-            } else {
-                state.notes.trimEnd() + "\n\n" + description
-            }
-            state.copy(notes = notes)
-        }
-    }
-
-    /** Применяет все поля, извлечённые из фото или голоса, не затирая ручные правки. */
-    private fun applyExtraction(
-        state: TaskEditorUiState,
-        result: EventExtraction,
-        source: String,
-    ): TaskEditorUiState {
-        val draft = ExtractedEventDraft(
-            title = result.title,
-            description = result.description,
-            date = result.date,
-            time = result.time,
-            categoryName = result.category,
-            priority = result.priority,
-            recurrence = result.recurrence,
-            checklist = result.checklist,
-            usedModel = result.usedModel,
-            source = source,
-        )
-        val categoryId = result.category
-            ?.let { name -> state.categories.firstOrNull { it.name.equals(name, ignoreCase = true) }?.id }
-            ?: state.categoryId
-        val priority = result.priority ?: state.priority
-        val recurrence = if (result.recurrence != RecurrenceUnit.NONE) {
-            result.recurrence
-        } else {
-            state.recurrence
-        }
-        val checklist = mergeChecklist(state.checklist, result.checklist)
-        return state.copy(
-            aiEvent = draft,
-            title = result.title.ifBlank { state.title },
-            notes = mergeDescription(state.notes, result.description),
-            dueDate = result.date ?: state.dueDate,
-            dueTime = result.time ?: state.dueTime,
-            categoryId = categoryId,
-            priority = priority,
-            recurrence = recurrence,
-            checklist = checklist,
-            titleError = null,
-        )
-    }
-
-    /** Дописывает текст в описание с новой строки, не теряя уже введённое. */
-    private fun appendDescription(existing: String, addition: String): String {
-        val extra = addition.trim()
-        if (extra.isEmpty()) return existing
-        val current = existing.trimEnd()
-        return if (current.isBlank()) extra else "$current\n$extra"
-    }
-
-    /** Описание из фото/голоса дополняет уже заполненное поле, а не затирает его. */
-    private fun mergeDescription(existing: String, addition: String): String {
-        val extra = addition.trim()
-        if (extra.isEmpty()) return existing
-        val current = existing.trimEnd()
-        if (current.isBlank()) return extra
-        if (current.contains(extra, ignoreCase = true)) return existing
-        return "$current\n$extra"
-    }
-
-    private fun mergeChecklist(
-        existing: List<ChecklistDraft>,
-        items: List<String>,
-    ): List<ChecklistDraft> {
-        if (items.isEmpty()) return existing
-        val seen = existing
-            .map { it.text.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-            .toMutableSet()
-        val additions = items.mapNotNull { raw ->
-            val text = raw.trim()
-            if (text.isEmpty() || !seen.add(text.lowercase())) {
-                null
-            } else {
-                ChecklistDraft(text = text)
-            }
-        }
-        return existing + additions
-    }
-
-    private suspend fun applyAdaptiveDefaults() {
-        val active = tasksRepository.observeTasks().first().filter { !it.task.isCompleted }
-        if (active.isEmpty()) return
-
-        val priority = active
-            .groupingBy { it.task.priority }
-            .eachCount()
-            .maxByOrNull { it.value }
-            ?.key
-            ?.let { TaskPriority.fromValue(it) }
-        val knownCategories = categoriesRepository.observeCategories().first().map { it.id }.toSet()
-        val categoryId = active
-            .mapNotNull { it.task.categoryId }
-            .filter { it in knownCategories }
-            .groupingBy { it }
-            .eachCount()
-            .maxByOrNull { it.value }
-            ?.key
-        val lastDue = active
-            .filter { it.task.dueAt != null }
-            .maxByOrNull { it.task.updatedAt }
-        val dueTime = lastDue?.let {
-            Instant.ofEpochMilli(it.task.dueAt!!).atZone(DateUtils.zone).toLocalTime()
-        }
-
-        if (priority == null && categoryId == null && dueTime == null) return
-        _state.update { current ->
-            if (!current.isNew || current.title.isNotBlank()) {
-                current
-            } else {
-                current.copy(
-                    priority = priority ?: current.priority,
-                    categoryId = categoryId ?: current.categoryId,
-                    dueTime = dueTime ?: current.dueTime,
-                    adaptiveHint = "Приоритет, категория и время подстроены под ваши задачи",
-                )
-            }
-        }
-    }
-
-    private suspend fun applyShareDraft(draft: ShareDraft) {
-        draft.text?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
-            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            val titleLine = lines.firstOrNull().orEmpty().take(TaskTitleValidator.MAX_LENGTH)
-            val notesText = if (lines.size > 1) lines.drop(1).joinToString("\n") else ""
-            _state.update { current ->
-                if (current.title.isBlank()) {
-                    current.copy(
-                        title = titleLine,
-                        notes = if (current.notes.isBlank()) notesText else current.notes,
-                        titleError = null,
-                    )
-                } else {
-                    current.copy(
-                        notes = listOf(current.notes, text)
-                            .filter { it.isNotBlank() }
-                            .joinToString("\n\n"),
-                    )
-                }
-            }
-        }
-
-        draft.imageUri?.let { uriString ->
-            _state.update { it.copy(isPhotoLoading = true, photoError = null) }
-            try {
-                val file = photoStorage.importFromUri(Uri.parse(uriString))
-                applyPhoto(file.absolutePath)
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(photoError = e.message ?: "Не удалось добавить фотографию из другого приложения")
-                }
-            } finally {
-                _state.update { it.copy(isPhotoLoading = false) }
-            }
-        }
+        _state.update { it.copy(showVoiceSheet = false, voicePhase = VoicePhase.IDLE, voiceError = null, voiceText = "") }
     }
 
     fun save() {
-        val current = _state.value
-        if (current.isSaving) return
-
+        val current = state.value
+        if (current.busy || (id != 0L && original == null)) return
         if (!TaskTitleValidator.isValid(current.title)) {
-            _state.update {
-                it.copy(titleError = "Введите название (до ${TaskTitleValidator.MAX_LENGTH} символов)")
-            }
+            _state.update { it.copy(titleError = "Введите название (до ${TaskTitleValidator.MAX_LENGTH} символов)") }
             return
         }
-
-        viewModelScope.launch {
-            _state.update { it.copy(isSaving = true, errorMessage = null) }
-            try {
-                val previous = loadedTask?.task
-                val dueAt = current.dueDate?.let { date ->
-                    date.atTime(current.dueTime)
-                        .atZone(DateUtils.zone)
-                        .toInstant()
-                        .toEpochMilli()
-                }
-
-                val task = TaskEntity(
-                    id = taskId,
-                    title = TaskTitleValidator.normalize(current.title),
-                    notes = current.notes.trim(),
-                    categoryId = current.categoryId,
-                    priority = current.priority.value,
-                    isCompleted = previous?.isCompleted ?: false,
-                    completedAt = previous?.completedAt,
-                    dueAt = dueAt,
-                    createdAt = previous?.createdAt ?: System.currentTimeMillis(),
-                    updatedAt = System.currentTimeMillis(),
-                    recognizedText = current.recognizedText,
-                    recurrenceUnit = current.recurrence.value,
-                    reminderOffsets = ReminderOffsets.format(current.reminderOffsets),
-                )
-
-                val checklist = current.checklist
-                    .filter { it.text.isNotBlank() }
-                    .map { item ->
-                        ChecklistItemEntity(
-                            taskId = taskId,
-                            text = item.text.trim(),
-                            isDone = item.isDone,
-                        )
-                    }
-
-                val savedTaskId = tasksRepository.saveTask(task, checklist)
-                syncPhoto(savedTaskId)
-                eventsChannel.send(TaskEditorEvent.Saved)
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        isSaving = false,
-                        errorMessage = e.message ?: "Не удалось сохранить задачу",
-                    )
-                }
-            }
+        if (current.reminderOffsets.size > ReminderOffsets.MAX_EXTRA_REMINDERS) {
+            return reportError("Выберите не более трёх дополнительных напоминаний")
+        }
+        persist {
+            edits.save(listOf(current.asWrite(original)))
+            originalPhoto = current.photoPath
+            originalVoice = current.voicePath
+            channel.send(TaskEditorEvent.Close)
         }
     }
 
     fun delete() {
-        if (taskId == 0L) {
-            viewModelScope.launch { eventsChannel.send(TaskEditorEvent.Closed) }
-            return
-        }
-        viewModelScope.launch {
-            tasksRepository.deleteTask(taskId)
-            eventsChannel.send(TaskEditorEvent.Deleted)
+        if (id > 0) persist {
+            tasks.deleteTask(id)
+            _state.update { it.copy(isSaving = false) }
+            channel.send(TaskEditorEvent.Close)
         }
     }
 
-    private suspend fun syncPhoto(savedTaskId: Long) {
-        val currentPath = _state.value.photoPath
-        if (currentPath == originalPhotoPath) return
-
-        if (currentPath != null) {
-            tasksRepository.replaceAttachment(savedTaskId, currentPath)
-        } else {
-            tasksRepository.clearAttachments(savedTaskId)
+    private fun persist(block: suspend () -> Unit) {
+        if (state.value.isSaving) return
+        _state.update { it.copy(isSaving = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(isSaving = false, errorMessage = if (e is IllegalArgumentException || e is IllegalStateException)
+                        e.message?.take(160) else "Не удалось сохранить задачу. Проверьте свободное место.")
+                }
+            }
         }
-        photoStorage.delete(originalPhotoPath)
-        originalPhotoPath = currentPath
     }
 
     override fun onCleared() {
-        voiceSession++
-        speechRecognizer.cancel()
-        voiceJob?.cancel()
-        val pendingPath = _state.value.photoPath
-        if (pendingPath != null && pendingPath != originalPhotoPath) {
-            photoStorage.delete(pendingPath)
+        if (voiceJob != null) cancelVoiceInput()
+        operation?.cancel()
+        val current = state.value
+        if (!current.isSaving) {
+            if (current.photoPath != originalPhoto) files.delete(current.photoPath)
+            if (current.voicePath != originalVoice) files.deleteRecording(current.voicePath)
         }
         super.onCleared()
     }
+}
 
-    private companion object {
-        const val TAG = "SnapTaskEditor"
-        const val MAX_NOTES_LENGTH = 4000
-        val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+/** The assistant and the microphone use the same local, reversible editing rules. */
+internal fun TaskEditorUiState.withCommand(command: VoiceEditCommand, today: LocalDate = LocalDate.now()): TaskEditorUiState {
+    val repeat = if (command.clearRecurrence) RecurrenceUnit.NONE else command.recurrence ?: recurrence
+    var date = command.date ?: dueDate
+    if (date == null && (command.time != null || repeat != RecurrenceUnit.NONE)) date = today
+    if (date != null && repeat == RecurrenceUnit.WEEKDAYS) date = ReminderSchedule.firstWeekdayOnOrAfter(date)
+    val offsets = if (command.clearOffsets) emptySet() else
+        (reminderOffsets + listOfNotNull(command.addOffsetMinutes)) - listOfNotNull(command.removeOffsetMinutes).toSet()
+    val newNotes = when {
+        command.clearDescription -> ""
+        command.description != null -> command.description
+        command.appendDescription != null -> appendDistinct(notes, command.appendDescription)
+        else -> notes
     }
+    return copy(
+        title = command.title?.take(TaskTitleValidator.MAX_LENGTH) ?: title, titleError = null,
+        notes = newNotes, dueDate = date, dueTime = command.time ?: dueTime,
+        recurrence = repeat, until = until.takeUnless { repeat == RecurrenceUnit.NONE }, reminderOffsets = offsets,
+    )
 }

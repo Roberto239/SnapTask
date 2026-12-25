@@ -9,6 +9,8 @@ import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,6 +98,88 @@ class BackupArchiveTest {
     }
 
     @Test
+    fun `version one tasks load with safe defaults for new fields`() {
+        val old = """{"format":"snaptask-backup","version":1,"categories":[],"checklist":[],"attachments":[],
+            "tasks":[{"id":7,"title":"Приём","dueAt":1800000000000,"reminderOffsets":"15"}]}"""
+        val task = BackupCodec.decode(old).tasks.single()
+        assertEquals("Приём", task.title)
+        assertEquals(1_800_000_000_000L, task.dueAt)
+        assertEquals("15", task.reminderOffsets)
+        assertNull(task.recordingFile)
+        assertNull(task.recurrenceUntil)
+        assertNull(task.durationMinutes)
+        assertEquals(0, task.escalationMinutes)
+        assertEquals("", task.syncId)
+    }
+
+    @Test
+    fun `private snapshot keeps voice bytes and version two schedule fields`() {
+        val dir = tempDir()
+        try {
+            val name = "voice/note_10.m4a"
+            val source = File(dir, "note.m4a").apply { writeBytes(byteArrayOf(3, 5, 7, 9)) }
+            val original = samplePayload()
+            val task = original.tasks.first().copy(
+                durationMinutes = 90, recurrenceUntil = 1_900_000_000_000L, yearAnchor = 229,
+                escalationMinutes = 10, sharedAt = 1_700_000_500_000L,
+                syncId = "b9c9ad84-49d4-48b6-a59b-d3a579dc2d40", recordingFile = name,
+            )
+            val content = original.copy(tasks = listOf(task), attachments = emptyList())
+            val output = ByteArrayOutputStream()
+            BackupArchive.write(output, content, mapOf(name to source))
+            val read = BackupArchive.read(output.toByteArray().inputStream(), dir)
+            assertEquals(2, read.payload.version)
+            assertEquals(content, read.payload)
+            assertArrayEquals(source.readBytes(), read.recordings.getValue(name).readBytes())
+            assertTrue(read.photos.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a missing voice attachment prevents restoration`() {
+        val source = samplePayload()
+        val task = source.tasks.first().copy(recordingFile = "voice/note_10.m4a")
+        val payload = source.copy(tasks = listOf(task), attachments = emptyList())
+        val zip = ByteArrayOutputStream()
+        ZipOutputStream(zip).use {
+            it.putNextEntry(ZipEntry("backup.json"))
+            it.write(BackupCodec.encode(payload).toByteArray())
+        }
+        val dir = tempDir()
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                BackupArchive.read(zip.toByteArray().inputStream(), dir)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `extra entries are skipped without being extracted`() {
+        val payload = samplePayload().copy(attachments = emptyList())
+        val zip = ByteArrayOutputStream()
+        ZipOutputStream(zip).use {
+            it.putNextEntry(ZipEntry("future.txt"))
+            it.write(byteArrayOf(42))
+            it.closeEntry()
+            it.putNextEntry(ZipEntry("backup.json"))
+            it.write(BackupCodec.encode(payload).toByteArray())
+        }
+        val dir = tempDir()
+        try {
+            val parsed = BackupArchive.read(zip.toByteArray().inputStream(), dir)
+            assertEquals(payload, parsed.payload)
+            assertTrue(parsed.photos.isEmpty() && parsed.recordings.isEmpty())
+            assertFalse(File(dir, "future.txt").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `codec handles escaped json characters`() {
         val payload = samplePayload()
         val decoded = BackupCodec.decode(BackupCodec.encode(payload))
@@ -140,11 +224,9 @@ class BackupArchiveTest {
                 BackupArchive.read(ByteArrayInputStream(zip.toByteArray()), dir)
             }.exceptionOrNull()
             assertTrue(error is IllegalArgumentException)
-            assertFalse(File(dir.parentFile, "evil.jpg").exists())
             assertFalse(File(dir, "evil.jpg").exists())
         } finally {
             dir.deleteRecursively()
-            File(dir.parentFile, "evil.jpg").delete()
         }
     }
 

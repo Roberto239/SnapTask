@@ -1,5 +1,6 @@
 package com.snaptask.app.ui.screens.tasks
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,7 +45,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptask.app.domain.TaskFilter
 import com.snaptask.app.domain.TaskGroup
+import com.snaptask.app.ui.components.SnapChoiceChip
+import com.snaptask.app.ui.components.SnapOutlinedButton
 import com.snaptask.app.ui.components.TaskListItem
+import com.snaptask.app.ui.components.snapFieldColors
+import com.snaptask.app.ui.components.snapHeaderSurface
 import com.snaptask.app.ui.icons.AppIcons
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -69,7 +73,12 @@ fun TasksScreen(
                 .padding(horizontal = 20.dp),
         ) {
             Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .snapHeaderSurface(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "SnapTask",
@@ -83,7 +92,8 @@ fun TasksScreen(
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                 ) {
                     Text(
                         text = if (state.filter == TaskFilter.DELETED) {
@@ -92,12 +102,16 @@ fun TasksScreen(
                             "${state.activeCount} активных"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
                 if (state.filter == TaskFilter.DELETED && state.deletedCount > 0) {
-                    TextButton(onClick = { showClearTrashDialog = true }) {
+                    SnapOutlinedButton(
+                        onClick = { showClearTrashDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(start = 6.dp),
+                    ) {
                         Text("Очистить")
                     }
                 }
@@ -120,6 +134,7 @@ fun TasksScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
+                colors = snapFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -131,10 +146,10 @@ fun TasksScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TaskFilter.entries.forEach { filter ->
-                    FilterChip(
+                    SnapChoiceChip(
                         selected = state.filter == filter,
                         onClick = { viewModel.setFilter(filter) },
-                        label = { Text(filter.label) },
+                        label = filter.label,
                     )
                 }
             }
@@ -143,8 +158,9 @@ fun TasksScreen(
             if (state.filter != TaskFilter.DELETED && state.unscheduledCount > 0) {
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -169,7 +185,10 @@ fun TasksScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = viewModel::planUnscheduled) {
+                        SnapOutlinedButton(
+                            onClick = viewModel::planUnscheduled,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
                             Text("Спланировать")
                         }
                     }
@@ -282,13 +301,14 @@ private fun TaskGroups(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 2.dp),
+                        .padding(top = 8.dp, bottom = 2.dp)
+                        .snapHeaderSurface(shape = RoundedCornerShape(10.dp)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = group.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -359,7 +379,8 @@ private fun EmptyState(filter: TaskFilter, hasQuery: Boolean) {
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {

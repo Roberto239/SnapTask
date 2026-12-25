@@ -18,6 +18,7 @@ data class EventExtraction(
     val durationMs: Long,
     val generatedTokens: Int,
     val usedModel: Boolean = false,
+    val endTime: LocalTime? = null,
 )
 
 /** Контекст, который помогает извлечь поля: категории пользователя и сегодняшняя дата. */
@@ -35,4 +36,10 @@ interface VlmEngine {
         ocrText: String,
         context: ExtractionContext = ExtractionContext(),
     ): EventExtraction
+
+    /** События с одного снимка в хронологическом порядке. */
+    suspend fun extractEvents(
+        ocrText: String,
+        context: ExtractionContext = ExtractionContext(),
+    ): List<EventExtraction> = listOf(extractEvent(ocrText, context))
 }

@@ -16,6 +16,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptask.app.data.ShareDraft
 import com.snaptask.app.data.ShareDraftStore
+import com.snaptask.app.notifications.ReminderActionsActivity
 import com.snaptask.app.notifications.ReminderContract
 import com.snaptask.app.ui.AppViewModel
 import com.snaptask.app.ui.navigation.SnapTaskRoot
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
 
             SnapTaskTheme(themeMode = themeMode) {
                 SnapTaskRoot(
+                    taskEdits = appViewModel.taskEdits,
                     openTaskId = openTaskId,
                     onTaskOpened = {
                         pendingTaskId.value = null
@@ -97,6 +99,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShortcutIntent(intent: Intent?): Boolean {
+        if (ReminderActionsActivity.openToday(this, intent)) return true
         val action = when (intent?.action) {
             ACTION_NEW_VOICE -> EDITOR_ACTION_VOICE
             ACTION_NEW_PHOTO -> EDITOR_ACTION_PHOTO
@@ -109,11 +112,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handleShareIntent(intent: Intent?): Boolean {
         if (intent?.action != Intent.ACTION_SEND) return false
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-        @Suppress("DEPRECATION")
-        val extraStream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-        val stream = extraStream
-            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.take(120)
+        val item = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        val body = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: item?.text)?.toString()?.trim()?.take(12_000)
+        val text = listOfNotNull(subject?.takeUnless { body?.startsWith(it) == true }, body)
+            .filter { it.isNotBlank() }.joinToString("\n")
+        val extraStream = androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        val stream = (extraStream ?: item?.uri)?.takeIf {
+            it.scheme == "content" && intent.type?.startsWith("image/") == true && it.authority != "$packageName.share"
+        }
         if (text.isNullOrBlank() && stream == null) return false
 
         shareDraftStore.publish(ShareDraft(text = text, imageUri = stream?.toString()))

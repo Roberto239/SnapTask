@@ -1,5 +1,6 @@
 package com.snaptask.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +52,8 @@ fun TaskListItem(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -61,7 +63,11 @@ fun TaskListItem(
                 Checkbox(
                     checked = task.isCompleted,
                     onCheckedChange = onCheckedChange,
-                    colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = MaterialTheme.colorScheme.primary,
+                        checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                        uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
                 )
             } else {
                 Box(
@@ -122,6 +128,9 @@ fun TaskListItem(
                 val recurrence = RecurrenceUnit.fromValue(task.recurrenceUnit)
                 val offsets = ReminderOffsets.scheduled(ReminderOffsets.parse(task.reminderOffsets))
                 val details = buildList {
+                    if (item.checklistTotal > 0) add("Шаги: ${item.checklistDone}/${item.checklistTotal}")
+                    if (task.durationMinutes != null) add("${task.durationMinutes} мин")
+                    if (task.sharedAt != null) add("Отправлено")
                     recurrence.summary(dueDate)?.let(::add)
                     if (offsets.isNotEmpty()) {
                         add(

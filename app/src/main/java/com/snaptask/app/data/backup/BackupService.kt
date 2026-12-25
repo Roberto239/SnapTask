@@ -19,6 +19,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -56,11 +57,12 @@ class BackupService @Inject constructor(
     private val tasksRepository: TasksRepository,
 ) {
 
-    suspend fun export(output: OutputStream): BackupExportResult = withContext(Dispatchers.IO) {
-        val categories = categoryDao.getAll()
-        val tasks = taskDao.getAllTasks()
-        val checklist = checklistDao.getAll()
-        val attachments = attachmentDao.getAll()
+    /** External exports/sync contain task data only. Private recovery snapshots also include media. */
+    suspend fun export(output: OutputStream, includeMedia: Boolean = false): BackupExportResult = withContext(Dispatchers.IO) {
+        val (categories, tasks, checklist) = database.withTransaction {
+            Triple(categoryDao.getAll(), taskDao.getAllTasks(), checklistDao.getAll())
+        }
+        val attachments = if (includeMedia) attachmentDao.getAll() else emptyList()
 
         val archived = ArrayList<Pair<AttachmentEntity, String>>()
         val files = LinkedHashMap<String, File>()
@@ -99,6 +101,19 @@ class BackupService @Inject constructor(
                     recurrenceUnit = task.recurrenceUnit,
                     reminderOffsets = task.reminderOffsets,
                     deletedAt = task.deletedAt,
+                    durationMinutes = task.durationMinutes,
+                    recurrenceUntil = task.recurrenceUntil,
+                    yearAnchor = task.yearAnchor,
+                    escalationMinutes = task.escalationMinutes,
+                    sharedAt = task.sharedAt,
+                    syncId = task.syncId,
+                    recordingFile = task.voicePath?.takeIf { includeMedia }?.let(::File)
+                        ?.takeIf { it.isFile && photoStorage.ownsRecording(it) }
+                        ?.let { file ->
+                            val name = "${BackupArchive.VOICE_PREFIX}note_${task.id}.m4a"
+                            files[name] = file
+                            name
+                        },
                 )
             },
             checklist = checklist.map { item ->
@@ -128,8 +143,11 @@ class BackupService @Inject constructor(
         )
     }
 
-    suspend fun import(input: InputStream): BackupImportResult = withContext(Dispatchers.IO) {
-        val tempDir = File(context.cacheDir, "backup_import_${System.currentTimeMillis()}")
+    internal suspend fun import(
+        input: InputStream,
+        beforeReplace: suspend () -> Unit = {},
+    ): BackupImportResult = withContext(Dispatchers.IO) {
+        val tempDir = File(context.cacheDir, "backup_import_${UUID.randomUUID()}")
         tempDir.mkdirs()
         try {
             val parsed = BackupArchive.read(input, tempDir)
@@ -138,6 +156,7 @@ class BackupService @Inject constructor(
             val oldTasks = taskDao.getAllTasks()
             val oldPhotos = attachmentDao.getAllUris()
             val copiedPhotos = ArrayList<File>()
+            var committed = false
             try {
                 val taskIds = payload.tasks.mapTo(HashSet()) { it.id }
                 val newAttachmentEntities = ArrayList<AttachmentEntity>()
@@ -171,6 +190,16 @@ class BackupService @Inject constructor(
                         recurrenceUnit = task.recurrenceUnit,
                         reminderOffsets = task.reminderOffsets,
                         deletedAt = task.deletedAt,
+                        durationMinutes = task.durationMinutes,
+                        recurrenceUntil = task.recurrenceUntil,
+                        yearAnchor = task.yearAnchor,
+                        escalationMinutes = task.escalationMinutes,
+                        sharedAt = task.sharedAt,
+                        syncId = task.syncId.ifBlank { UUID.randomUUID().toString() },
+                        voicePath = task.recordingFile?.let { name ->
+                            photoStorage.importRecording(parsed.recordings.getValue(name))
+                                .also(copiedPhotos::add).path
+                        },
                     )
                 }
                 val newCategories = payload.categories.map { category ->
@@ -193,6 +222,8 @@ class BackupService @Inject constructor(
                         )
                     }
 
+                // Invalid archives and failed media copies must leave the previous recovery slot intact.
+                beforeReplace()
                 database.withTransaction {
                     attachmentDao.deleteAll()
                     checklistDao.deleteAll()
@@ -202,6 +233,7 @@ class BackupService @Inject constructor(
                     if (newTaskEntities.isNotEmpty()) taskDao.insertAllReplacing(newTaskEntities)
                     if (newChecklist.isNotEmpty()) checklistDao.insertAll(newChecklist)
                     newAttachmentEntities.forEach { attachmentDao.insert(it) }
+                    committed = true
                 }
 
                 // Старые будильники и уведомления могли остаться от задач,
@@ -209,6 +241,7 @@ class BackupService @Inject constructor(
                 oldTasks.forEach { task ->
                     alarmScheduler.cancelAll(task.id)
                     reminderNotifications.cancel(task.id)
+                    photoStorage.deleteRecording(task.voicePath)
                 }
                 val newPhotoPaths = newAttachmentEntities.mapTo(HashSet()) { it.uri }
                 oldPhotos.forEach { path ->
@@ -223,7 +256,7 @@ class BackupService @Inject constructor(
                     photos = newAttachmentEntities.size,
                 )
             } catch (e: Exception) {
-                copiedPhotos.forEach { file -> file.delete() }
+                if (!committed) copiedPhotos.forEach { file -> file.delete() }
                 throw e
             }
         } finally {
@@ -250,7 +283,11 @@ class BackupService @Inject constructor(
             require(categoryNames.add(category.name)) { "Повторяющееся имя категории: ${category.name}" }
         }
         val taskIds = HashSet<Long>()
+        val syncIds = HashSet<String>()
         payload.tasks.forEach { task ->
+            require(task.id > 0) { "Некорректный id задачи" }
+            require(task.syncId.isEmpty() || (task.syncId.matches(Regex("[0-9a-fA-F-]{32,36}")) &&
+                syncIds.add(task.syncId))) { "Некорректный идентификатор синхронизации" }
             require(taskIds.add(task.id)) { "Повторяющийся id задачи: ${task.id}" }
             require(task.categoryId == null || task.categoryId in categoryIds) {
                 "Задача «${task.title}» ссылается на неизвестную категорию"

@@ -31,6 +31,7 @@ class PhotoStorage @Inject constructor(
         File(photosDir, "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg")
 
     suspend fun importFromUri(uri: Uri): File = withContext(Dispatchers.IO) {
+        require(uri.scheme == "content") { "Выберите фотографию через системное меню" }
         val target = newPhotoFile()
         try {
             val input = context.contentResolver.openInputStream(uri)
@@ -48,6 +49,9 @@ class PhotoStorage @Inject constructor(
                     }
                 }
             }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(target.path, bounds)
+            require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Не удалось прочитать изображение" }
         } catch (e: Exception) {
             target.delete()
             throw e
@@ -65,8 +69,27 @@ class PhotoStorage @Inject constructor(
 
     /** Лежит ли файл в хранилище фотографий приложения. */
     fun isOwnedPhoto(file: File): Boolean =
-        runCatching { file.parentFile?.canonicalFile == photosDir.canonicalFile }
+        runCatching { file.canonicalFile.parentFile == photosDir.canonicalFile }
             .getOrDefault(false)
+
+    fun ownsRecording(file: File): Boolean =
+        runCatching { file.canonicalFile.parentFile == File(context.filesDir, "voice-notes").canonicalFile }
+            .getOrDefault(false)
+
+    fun deleteRecording(path: String?) {
+        path?.let(::File)?.takeIf(::ownsRecording)?.delete()
+    }
+
+    fun importRecording(source: File): File {
+        val dir = File(context.filesDir, "voice-notes").apply { mkdirs() }
+        val target = File(dir, "${UUID.randomUUID()}.m4a")
+        try {
+            return source.copyTo(target)
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+    }
 
     /** Копирует фото из распакованной резервной копии в хранилище приложения. */
     fun importBackupPhoto(source: File): File {
@@ -90,9 +113,11 @@ class PhotoStorage @Inject constructor(
      */
     suspend fun cleanupOrphans(referencedPaths: Set<String>) = withContext(Dispatchers.IO) {
         val cutoff = System.currentTimeMillis() - ORPHAN_AGE_MS
-        photosDir.listFiles()?.forEach { file ->
-            if (file.lastModified() < cutoff && file.absolutePath !in referencedPaths) {
-                file.delete()
+        for (dir in listOf(photosDir, File(context.filesDir, "voice-notes"), File(context.cacheDir, "outgoing"))) {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff && file.absolutePath !in referencedPaths) {
+                    file.delete()
+                }
             }
         }
     }

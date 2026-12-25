@@ -9,6 +9,8 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+val isolatedTest = providers.gradleProperty("isolatedTest").isPresent
+
 android {
     namespace = "com.snaptask.app"
     compileSdk = 36
@@ -17,8 +19,8 @@ android {
         applicationId = "com.snaptask.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.4.1"
+        versionCode = 17
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -43,6 +45,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Device tests must never replace a release install or touch its database.
+            if (isolatedTest) {
+                applicationIdSuffix = ".testbed"
+                resValue("string", "app_name", "SnapTask QA")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -53,6 +62,8 @@ android {
             )
         }
     }
+
+    sourceSets["androidTest"].assets.srcDir("schemas")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -76,6 +87,17 @@ android {
                 "lib/x86/**",
                 "lib/x86_64/**",
             )
+        }
+    }
+}
+
+// Never apply the OTA test baseline to the production package, even in a mixed build.
+if (isolatedTest) {
+    providers.gradleProperty("qaVersionCode").orNull?.let { value ->
+        val code = value.toInt()
+        require(code > 0) { "qaVersionCode must be positive" }
+        androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+            variant.outputs.forEach { it.versionCode.set(code) }
         }
     }
 }
@@ -113,6 +135,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation(libs.onnxruntime.android)
 

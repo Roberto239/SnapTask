@@ -9,6 +9,7 @@ import com.snaptask.app.data.local.SnapTaskDatabase
 import com.snaptask.app.data.local.TaskDao
 import com.snaptask.app.data.local.TaskEntity
 import com.snaptask.app.data.local.TaskWithCategory
+import com.snaptask.app.domain.RecurrenceUnit
 import com.snaptask.app.domain.ReminderOffsets
 import com.snaptask.app.domain.ReminderSchedule
 import com.snaptask.app.notifications.AlarmScheduler
@@ -28,17 +29,15 @@ interface TasksRepository {
 
     fun observeChecklist(taskId: Long): Flow<List<ChecklistItemEntity>>
 
-    suspend fun saveTask(task: TaskEntity, checklist: List<ChecklistItemEntity>): Long
-
     suspend fun updateDueAt(taskId: Long, dueAt: Long)
 
     fun observeAttachments(taskId: Long): Flow<List<AttachmentEntity>>
 
-    suspend fun replaceAttachment(taskId: Long, path: String)
+    suspend fun attachmentPaths(): Set<String>
 
-    suspend fun clearAttachments(taskId: Long)
+    suspend fun refreshReminder(taskId: Long)
 
-    suspend fun allAttachmentUris(): List<String>
+    suspend fun completeOccurrence(task: TaskEntity, completed: Boolean)
 
     suspend fun setCompleted(taskId: Long, completed: Boolean)
 
@@ -63,6 +62,7 @@ class OfflineTasksRepository @Inject constructor(
     private val attachmentDao: AttachmentDao,
     private val alarmScheduler: AlarmScheduler,
     private val reminderNotifications: ReminderNotifications,
+    private val photos: PhotoStorage,
 ) : TasksRepository {
 
     override fun observeTasks(): Flow<List<TaskWithCategory>> = taskDao.observeTasks()
@@ -77,29 +77,6 @@ class OfflineTasksRepository @Inject constructor(
     override fun observeChecklist(taskId: Long): Flow<List<ChecklistItemEntity>> =
         checklistDao.observeForTask(taskId)
 
-    override suspend fun saveTask(
-        task: TaskEntity,
-        checklist: List<ChecklistItemEntity>,
-    ): Long = database.withTransaction {
-        val now = System.currentTimeMillis()
-        val taskId = if (task.id == 0L) {
-            taskDao.insert(task.copy(createdAt = now, updatedAt = now))
-        } else {
-            taskDao.update(task.copy(updatedAt = now))
-            task.id
-        }
-
-        checklistDao.deleteForTask(taskId)
-        checklistDao.insertAll(
-            checklist.mapIndexed { index, item ->
-                item.copy(id = 0, taskId = taskId, sortOrder = index)
-            },
-        )
-        taskId
-    }.also { taskId ->
-        syncReminder(task.copy(id = taskId))
-    }
-
     override fun observeAttachments(taskId: Long): Flow<List<AttachmentEntity>> =
         attachmentDao.observeForTask(taskId)
 
@@ -108,18 +85,33 @@ class OfflineTasksRepository @Inject constructor(
         taskDao.getTask(taskId)?.let { syncReminder(it.task) }
     }
 
-    override suspend fun replaceAttachment(taskId: Long, path: String) {
-        database.withTransaction {
-            attachmentDao.deleteForTask(taskId)
-            attachmentDao.insert(AttachmentEntity(taskId = taskId, uri = path))
+    override suspend fun attachmentPaths(): Set<String> =
+        attachmentDao.getAllUris().toSet() + taskDao.allVoicePaths()
+
+    override suspend fun refreshReminder(taskId: Long) {
+        val task = taskDao.getTask(taskId)?.task
+        if (task != null) {
+            syncReminder(task)
+        } else {
+            alarmScheduler.cancelAll(taskId)
+            reminderNotifications.cancel(taskId)
         }
     }
 
-    override suspend fun clearAttachments(taskId: Long) {
-        attachmentDao.deleteForTask(taskId)
+    override suspend fun completeOccurrence(task: TaskEntity, completed: Boolean) {
+        val next = if (completed && task.dueAt != null) {
+            ReminderSchedule.nextOccurrenceSkippingCurrent(
+                task.dueAt, RecurrenceUnit.fromValue(task.recurrenceUnit),
+                recurrenceUntil = task.recurrenceUntil, yearAnchor = task.yearAnchor,
+            )
+        } else null
+        if (next != null) {
+            reminderNotifications.cancel(task.id)
+            advanceRecurring(task.id, next)
+        } else {
+            setCompleted(task.id, completed)
+        }
     }
-
-    override suspend fun allAttachmentUris(): List<String> = attachmentDao.getAllUris()
 
     override suspend fun setCompleted(taskId: Long, completed: Boolean) {
         val now = System.currentTimeMillis()
@@ -150,16 +142,30 @@ class OfflineTasksRepository @Inject constructor(
     }
 
     override suspend fun clearTrash() {
-        taskDao.clearTrash()
+        val removed = database.withTransaction {
+            val before = attachmentPaths()
+            taskDao.clearTrash()
+            before - attachmentPaths()
+        }
+        removed.forEach {
+            photos.delete(it)
+            photos.deleteRecording(it)
+        }
     }
 
     override suspend fun setChecklistItemDone(itemId: Long, done: Boolean) {
-        checklistDao.setDone(itemId, done)
+        database.withTransaction {
+            checklistDao.setDone(itemId, done)
+            taskDao.touchChecklist(itemId, System.currentTimeMillis())
+        }
     }
 
     override suspend fun advanceRecurring(taskId: Long, nextDueAt: Long) {
         val now = System.currentTimeMillis()
-        taskDao.updateDueAt(taskId, nextDueAt, now)
+        database.withTransaction {
+            taskDao.updateDueAt(taskId, nextDueAt, now)
+            checklistDao.resetForTask(taskId)
+        }
         alarmScheduler.cancelSnooze(taskId)
         alarmScheduler.cancelReminders(taskId)
         val task = taskDao.getTask(taskId)?.task ?: return
@@ -204,6 +210,8 @@ class OfflineTasksRepository @Inject constructor(
             )
         ) {
             scheduleFutureReminders(task, task.dueAt!!, now)
+        } else {
+            alarmScheduler.scheduleHeldRollover(task, now)
         }
     }
 

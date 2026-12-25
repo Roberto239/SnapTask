@@ -28,6 +28,13 @@ object EventParser {
 
     val DEFAULT_CATEGORIES = listOf("Учёба", "Работа", "Дом", "Покупки", "Финансы")
 
+    /** Чистая часть конвейера снимка, включая проверку строк модели «номер|название|детали». */
+    fun parseEvents(
+        ocrText: String,
+        context: ExtractionContext = ExtractionContext(),
+        modelText: String = "",
+    ): List<EventExtraction> = EventPlan.from(ocrText, context).complete(modelText)
+
     private data class PlaceDetails(
         val facility: String?,
         val address: String?,
@@ -132,14 +139,9 @@ object EventParser {
             sourceText = ocrText,
         )
         val anchorDate = EventHeuristics.recurrenceAnchorDate(recurrence, ocrText, today)
-        val date = extractDateFromOcr(ocrText, today)
-            ?: anchorDate
-            ?: extractDate(fields["дата"].orEmpty(), today)
-            ?: extractDate(rawText, today)
+        // Модель не может добавить ни дату, ни время, которых не было в источнике.
+        val date = extractDateFromOcr(ocrText, today) ?: anchorDate
         val time = extractTimeFromOcr(ocrText)
-            ?: extractTime(fields["время"].orEmpty())
-            ?: extractTime(fields["дата"].orEmpty())
-            ?: extractTime(rawText)
 
         val doctor = findDoctor(ocrText)
         val place = extractPlace(ocrText)
@@ -538,7 +540,7 @@ object EventParser {
             val rest = lines.drop(serviceIndex + 1).mapNotNull { line ->
                 contentLine(line) ?: return@mapNotNull null
             }
-            return FallbackEvent(service.take(100), rest.joinToString(" ").take(300))
+            return FallbackEvent(service.take(100), conciseDetails(rest, ocrText))
         }
 
         val content = ArrayList<String>()
@@ -568,8 +570,13 @@ object EventParser {
             }
         }
         val title = content.first()
-        val description = content.drop(1).joinToString(" ")
-        return FallbackEvent(title.take(100), description.take(300))
+        return FallbackEvent(title.take(100), conciseDetails(content.drop(1), ocrText))
+    }
+
+    private fun conciseDetails(lines: List<String>, source: String): String {
+        if (lines.size > 2) return ""
+        val details = lines.joinToString(" ")
+        return if (EventValidation.isDump(details, source)) "" else details
     }
 
     private fun cabinetNumber(line: String): String? {
@@ -674,7 +681,8 @@ object EventParser {
     ): String {
         val canonical = canonicalDescription(place, doctor)
         var description = clean(modelDescription).trim('"', '«', '»', ' ')
-        val grounded = description.isNotBlank() && isGrounded(description, ocrText)
+        val grounded = description.isNotBlank() && !EventValidation.isDump(description, ocrText) &&
+            isGrounded(description, ocrText)
         // Если модель скопировала из OCR много мусора (дата, служебные подписи),
         // заменяем описание на аккуратную строку «место, врач».
         val noisyModelDescription = description.length > canonical.length + 60 ||

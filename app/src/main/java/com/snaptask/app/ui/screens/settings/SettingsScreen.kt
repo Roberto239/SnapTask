@@ -3,12 +3,14 @@ package com.snaptask.app.ui.screens.settings
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,7 +34,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -45,12 +47,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptask.app.BuildConfig
+import com.snaptask.app.ai.AiSettingsCard
+import com.snaptask.app.data.backup.SnapshotKind
 import com.snaptask.app.domain.ThemeMode
+import com.snaptask.app.notifications.ReminderSettingsCard
+import com.snaptask.app.update.UpdateSettingsCard
+import com.snaptask.app.ui.util.formatDateTime
 import com.snaptask.app.ui.components.NotificationSettingsCard
+import com.snaptask.app.ui.components.SnapOutlinedButton
+import com.snaptask.app.ui.components.snapFieldColors
+import com.snaptask.app.ui.components.snapHeaderSurface
 import com.snaptask.app.ui.theme.WallpaperPreview
 import com.snaptask.app.ui.theme.themeSwatchBrush
 import java.time.LocalDateTime
@@ -67,6 +80,17 @@ private val CATEGORY_COLORS = listOf(
     0xFF8E97AD,
 )
 
+private val CATEGORY_COLOR_NAMES = listOf(
+    "синий",
+    "фиолетовый",
+    "мятный",
+    "оранжевый",
+    "розовый",
+    "голубой",
+    "жёлтый",
+    "серый",
+)
+
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
@@ -75,6 +99,8 @@ fun SettingsScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
+    val snapshots by viewModel.snapshots.collectAsStateWithLifecycle()
+    var pendingRestore by remember { mutableStateOf<SnapshotKind?>(null) }
     var showAddCategory by remember { mutableStateOf(false) }
     var showWallpaperPicker by remember { mutableStateOf(false) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
@@ -89,6 +115,21 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("text/calendar"),
     ) { uri -> uri?.let(viewModel::exportIcs) }
 
+    pendingRestore?.let { kind ->
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Восстановить копию?") },
+            text = { Text("Копия «${kind.label}» заменит задачи, категории, чек-листы и вложения на телефоне.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRestore = null
+                    viewModel.restoreLocal(kind)
+                }) { Text("Заменить") }
+            },
+            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Отмена") } },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -99,14 +140,19 @@ fun SettingsScreen(
         Text(
             text = "Настройки",
             style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.snapHeaderSurface(),
         )
+        AiSettingsCard()
+        UpdateSettingsCard()
         Text(
             text = "Тема оформления",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.snapHeaderSurface(),
         )
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -144,9 +190,11 @@ fun SettingsScreen(
             text = "Обои",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.snapHeaderSurface(),
         )
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -201,14 +249,17 @@ fun SettingsScreen(
         }
 
         NotificationSettingsCard()
+        ReminderSettingsCard()
 
         Text(
             text = "Резервная копия",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.snapHeaderSurface(),
         )
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -217,11 +268,24 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Архив .zip с задачами, категориями, чек-листами и фото. " +
-                        "Файл сохраняется туда, куда вы укажете; работает офлайн.",
+                    text = "Раз в неделю и перед обновлением сохраняется локальная копия с вложениями. " +
+                        "В экспортируемый ZIP входят задачи, распознанный текст, категории и чек-листы без фото и аудио.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                snapshots.forEach { (kind, time) ->
+                    SnapOutlinedButton(
+                        onClick = { pendingRestore = kind },
+                        enabled = !backupBusy,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Восстановить · ${kind.label} · ${formatDateTime(time)}") }
+                }
+                SnapOutlinedButton(
+                    onClick = viewModel::snapshotNow,
+                    enabled = !backupBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Обновить локальную копию") }
                 Button(
                     onClick = { exportBackupLauncher.launch(backupFileName("zip")) },
                     enabled = !backupBusy,
@@ -229,7 +293,7 @@ fun SettingsScreen(
                 ) {
                     Text("Экспортировать резервную копию")
                 }
-                OutlinedButton(
+                SnapOutlinedButton(
                     onClick = {
                         importBackupLauncher.launch(
                             arrayOf(
@@ -244,7 +308,7 @@ fun SettingsScreen(
                 ) {
                     Text("Импортировать резервную копию")
                 }
-                OutlinedButton(
+                SnapOutlinedButton(
                     onClick = { exportIcsLauncher.launch(icsFileName()) },
                     enabled = !backupBusy,
                     modifier = Modifier.fillMaxWidth(),
@@ -281,9 +345,11 @@ fun SettingsScreen(
             text = "Категории",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.snapHeaderSurface(),
         )
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -323,9 +389,10 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
-                TextButton(
+                SnapOutlinedButton(
                     onClick = { showAddCategory = true },
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
@@ -335,7 +402,8 @@ fun SettingsScreen(
         }
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -361,7 +429,8 @@ fun SettingsScreen(
         }
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -374,7 +443,8 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "Фото, OCR и описание работают офлайн. Данные не покидают устройство.",
+                    text = "Голос и распознавание текста работают на телефоне. Онлайн-анализ с вашего согласия " +
+                        "отправляет выбранному сервису текст и, если разрешено, снимок без метаданных.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -406,8 +476,9 @@ fun SettingsScreen(
             title = { Text("Импорт резервной копии") },
             text = {
                 Text(
-                    "Все текущие задачи, категории, чек-листы и фото будут заменены " +
-                        "содержимым архива. Продолжить?",
+                    "Текущие задачи, категории, чек-листы и вложения будут заменены содержимым архива. " +
+                        "Внешний ZIP SnapTask 1.5.0 не содержит фото и аудио. После проверки архива " +
+                        "сохраним текущие данные с вложениями вместо прежней копии «До импорта». Продолжить?",
                 )
             },
             confirmButton = {
@@ -458,6 +529,7 @@ private fun AddCategoryDialog(
                     label = { Text("Название") },
                     placeholder = { Text("Например, Спорт") },
                     singleLine = true,
+                    colors = snapFieldColors(),
                 )
                 Text(
                     text = "Цвет",
@@ -469,25 +541,37 @@ private fun AddCategoryDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             rowColors.forEach { candidate ->
                                 val selected = candidate == color
+                                val colorName = CATEGORY_COLOR_NAMES.getOrNull(
+                                    CATEGORY_COLORS.indexOf(candidate),
+                                ) ?: "цвет"
                                 Box(
                                     modifier = Modifier
-                                        .padding(2.dp)
-                                        .size(32.dp)
-                                        .then(
-                                            if (selected) {
-                                                Modifier.border(
-                                                    2.dp,
-                                                    MaterialTheme.colorScheme.onSurface,
-                                                    CircleShape,
-                                                )
-                                            } else {
-                                                Modifier
-                                            },
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = { color = candidate },
                                         )
-                                        .padding(4.dp)
-                                        .background(Color(candidate), CircleShape)
-                                        .clickable { color = candidate },
-                                )
+                                        .semantics { contentDescription = "Цвет: $colorName" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .border(
+                                                if (selected) 2.dp else 1.dp,
+                                                if (selected) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                },
+                                                CircleShape,
+                                            )
+                                            .padding(5.dp)
+                                            .background(Color(candidate), CircleShape),
+                                    )
+                                }
                             }
                         }
                     }

@@ -19,4 +19,11 @@ benchmark/build
 *.hprof
 *.log
 .env
+*.p12
+*.pfx
+*.key
+*.pem
+*.pk8
+*.private
+*.gguf
 

@@ -136,7 +136,8 @@ internal object SpokenTextNormalizer {
             } else {
                 val parsed = parseTime(text, tokens, index)
                 if (parsed != null && parsed.strong &&
-                    !followedByNonTimeWord(text, tokens, parsed.endIndex)
+                    !followedByNonTimeWord(text, tokens, parsed.endIndex) &&
+                    !isDurationPhrase(tokens, index, parsed.endIndex)
                 ) {
                     replacements += Replacement(
                         start = tokens[index].start,
@@ -150,6 +151,18 @@ internal object SpokenTextNormalizer {
             index++
         }
         return applyReplacements(text, replacements)
+    }
+
+    /**
+     * «за два часа до», «через два часа», «два часа назад» — длительность, а не время суток.
+     * Без этой проверки команда «напомни за 2 часа до» превращалась бы в «за 02:00 до».
+     */
+    private fun isDurationPhrase(tokens: List<Token>, start: Int, endIndex: Int): Boolean {
+        val hasHourSuffix = (start..endIndex).any { tokens[it].text.lowercase() in HOUR_SUFFIXES }
+        if (!hasHourSuffix) return false
+        val previous = tokens.getOrNull(start - 1)?.text?.lowercase()
+        val next = tokens.getOrNull(endIndex + 1)?.text?.lowercase()
+        return previous == "за" || previous == "через" || next == "до" || next == "назад"
     }
 
     private fun followedByNonTimeWord(text: String, tokens: List<Token>, endIndex: Int): Boolean {

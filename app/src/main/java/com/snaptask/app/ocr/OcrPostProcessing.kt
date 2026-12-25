@@ -92,6 +92,30 @@ data class TextBox(
 }
 
 /**
+ * Детектор часто выделяет только середину букв и цифр. Для чтения возвращаем
+ * поля до половины высоты строки, но не за середину зазора до соседней ячейки.
+ * Исходную геометрию сохраняем для группировки строк и рукописного распознавания.
+ */
+internal fun TextBox.readingCrop(boxes: List<TextBox>, imageWidth: Int, imageHeight: Int): TextBox {
+    val padding = min(height / 2, width / 4)
+    var x0 = max(0, left - padding)
+    var y0 = max(0, top - padding)
+    var x1 = min(imageWidth, right + padding)
+    var y1 = min(imageHeight, bottom + padding)
+    for (other in boxes) {
+        if (other.left < right && other.right > left) {
+            if (other.bottom <= top) y0 = max(y0, top - (top - other.bottom) / 2)
+            if (other.top >= bottom) y1 = min(y1, bottom + (other.top - bottom) / 2)
+        }
+        if (other.top < bottom && other.bottom > top) {
+            if (other.right <= left) x0 = max(x0, left - (left - other.right) / 2)
+            if (other.left >= right) x1 = min(x1, right + (other.left - right) / 2)
+        }
+    }
+    return TextBox(x0, y0, x1, y1)
+}
+
+/**
  * DB-постпроцессор: бинаризация карты вероятностей, склейка соседних пикселей,
  * проверка средней уверенности и расширение рамок (по умолчанию без расширения —
  * «плотные» рамки лучше подходят для мелкого текста на скриншотах).

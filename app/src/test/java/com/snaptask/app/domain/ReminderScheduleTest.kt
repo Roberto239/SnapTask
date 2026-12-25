@@ -157,6 +157,52 @@ class ReminderScheduleTest {
     }
 
     @Test
+    fun `leap birthday recovers its anchor on the next leap year including after reboot`() {
+        val leap = epoch(2028, 2, 29, 11, 45)
+        val expected = epoch(2032, 2, 29, 11, 45)
+        var due = leap
+        for (year in 2029..2031) {
+            due = requireNotNull(ReminderSchedule.nextOccurrence(due, RecurrenceUnit.YEARLY, due, yearAnchor = 229))
+            assertEquals(epoch(year, 2, 28, 11, 45), due)
+        }
+        assertEquals(
+            expected,
+            ReminderSchedule.nextOccurrenceSkippingCurrent(due, RecurrenceUnit.YEARLY, due - 1, expected, 229),
+        )
+        assertEquals(expected, ReminderSchedule.nextOccurrence(leap, RecurrenceUnit.YEARLY, due))
+        assertEquals(expected, ReminderSchedule.nextOccurrence(leap, RecurrenceUnit.YEARLY, due, yearAnchor = 230))
+        assertNull(ReminderSchedule.nextOccurrence(due, RecurrenceUnit.YEARLY, due, expected - 1, 229))
+        assertEquals(
+            epoch(2032, 2, 28, 11, 45),
+            ReminderSchedule.nextOccurrence(due, RecurrenceUnit.YEARLY, due, yearAnchor = 228),
+        )
+    }
+
+    @Test
+    fun `inclusive end works before at and after last occurrence for every recurrence`() {
+        val due = epoch(2026, 12, 18)
+        RecurrenceUnit.entries.filterNot { it == RecurrenceUnit.NONE }.forEach { unit ->
+            val last = ReminderSchedule.nextOccurrenceAfter(due, unit)
+            assertEquals(due, ReminderSchedule.nextOccurrence(due, unit, due - 1, due))
+            assertNull(ReminderSchedule.nextOccurrence(due, unit, due - 2, due - 1))
+            assertEquals(last, ReminderSchedule.nextOccurrence(due, unit, due, last))
+            assertNull(ReminderSchedule.nextOccurrence(due, unit, due, last - 1))
+            assertEquals(last, ReminderSchedule.nextOccurrenceSkippingCurrent(due, unit, due - 1, last))
+            assertNull(ReminderSchedule.nextOccurrenceSkippingCurrent(last, unit, due, last))
+            assertNull(ReminderSchedule.nextOccurrence(due, unit, last, last))
+        }
+    }
+
+    @Test
+    fun `catch up is not capped at ten thousand days and handles overflow`() {
+        val due = epoch(1980, 1, 1)
+        val now = epoch(2026, 12, 18, 12)
+        assertEquals(epoch(2026, 12, 19), ReminderSchedule.nextOccurrence(due, RecurrenceUnit.DAILY, now))
+        assertEquals(epoch(2026, 12, 21), ReminderSchedule.nextOccurrence(due, RecurrenceUnit.WEEKDAYS, now))
+        assertNull(ReminderSchedule.nextOccurrence(Long.MAX_VALUE, RecurrenceUnit.DAILY, Long.MAX_VALUE))
+    }
+
+    @Test
     fun `skipping current occurrence moves to the following one even before due`() {
         val due = epoch(2026, 12, 15, 9)
 
@@ -218,6 +264,7 @@ class ReminderScheduleTest {
         val lateEvening = epoch(2026, 12, 15, 20)
 
         assertEquals(morning + 10 * 60_000L, ReminderSchedule.snoozeTarget(SnoozePreset.TEN_MINUTES, morning))
+        assertEquals(morning + 15 * 60_000L, ReminderSchedule.snoozeTarget(SnoozePreset.FIFTEEN_MINUTES, morning))
         assertEquals(morning + 60 * 60_000L, ReminderSchedule.snoozeTarget(SnoozePreset.ONE_HOUR, morning))
         assertEquals(
             epoch(2026, 12, 15, 19),
@@ -226,6 +273,10 @@ class ReminderScheduleTest {
         assertEquals(
             epoch(2026, 12, 16, 19),
             ReminderSchedule.snoozeTarget(SnoozePreset.EVENING, lateEvening),
+        )
+        assertEquals(
+            epoch(2026, 12, 16, 19),
+            ReminderSchedule.snoozeTarget(SnoozePreset.EVENING, epoch(2026, 12, 15, 19)),
         )
         assertEquals(
             epoch(2026, 12, 16, 9),

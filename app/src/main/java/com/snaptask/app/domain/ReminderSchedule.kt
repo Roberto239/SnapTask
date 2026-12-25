@@ -4,7 +4,9 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.MonthDay
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 
 /** Дополнительные напоминания к сроку задачи (минуты до срока). */
 data class ReminderOffsetOption(val minutes: Int, val label: String)
@@ -63,6 +65,7 @@ object ReminderOffsets {
 /** Варианты гибкой отсрочки из уведомления. */
 enum class SnoozePreset(val label: String) {
     TEN_MINUTES("10 минут"),
+    FIFTEEN_MINUTES("15 минут"),
     ONE_HOUR("+1 час"),
     EVENING("Вечером"),
     TOMORROW_MORNING("Завтра в 9:00"),
@@ -75,28 +78,66 @@ object ReminderSchedule {
 
     const val MIN_TRIGGER_DELAY_MS = 5_000L
     const val FUTURE_THRESHOLD_MS = 1_000L
-    private const val MAX_ITERATIONS = 10_000
     private val EVENING = LocalTime.of(19, 0)
     private val MORNING = LocalTime.of(9, 0)
 
     /**
-     * Следующее срабатывание после [dueAt], строго позже [now].
-     * Для задачи без повторения возвращает null.
+     * Ближайшее срабатывание, строго позже [now], включая ещё не наступивший [dueAt].
+     * Граница [recurrenceUntil] включительна. [yearAnchor] хранит исходные ММДД:
+     * даже после переноса на 28 февраля в високосном году вернёмся к 29-му.
      */
     fun nextOccurrence(
         dueAt: Long,
         recurrence: RecurrenceUnit,
         now: Long = System.currentTimeMillis(),
+        recurrenceUntil: Long? = null,
+        yearAnchor: Int = 0,
     ): Long? {
         if (recurrence == RecurrenceUnit.NONE) return null
+        if (recurrenceUntil != null && (dueAt > recurrenceUntil || now >= recurrenceUntil)) return null
+        if (dueAt > now) return dueAt
 
-        var next = dueAt
-        var iterations = 0
-        while (next <= now && iterations < MAX_ITERATIONS) {
-            next = nextOccurrenceAfter(next, recurrence)
-            iterations++
+        val zone = DateUtils.zone
+        val start = Instant.ofEpochMilli(dueAt).atZone(zone)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(start.toLocalDate(), today).coerceAtLeast(0)
+        // Перескакиваем пропущенные периоды календарно, без цикла по всем дням.
+        // При месячных повторах сохраняем прежнее правило сокращения дня месяца.
+        val candidate = when (recurrence) {
+            RecurrenceUnit.NONE -> return null
+            RecurrenceUnit.DAILY -> start.plusDays(days)
+            RecurrenceUnit.WEEKLY -> start.plusWeeks(days / 7)
+            RecurrenceUnit.BIWEEKLY -> start.plusWeeks(days / 14 * 2)
+            RecurrenceUnit.WEEKDAYS ->
+                firstWeekdayOnOrAfter(today).atTime(start.toLocalTime()).atZone(zone)
+            RecurrenceUnit.MONTHLY -> {
+                val months = ChronoUnit.MONTHS.between(
+                    start.toLocalDate().withDayOfMonth(1),
+                    today.withDayOfMonth(1),
+                ).coerceAtLeast(0)
+                var date = start
+                // За два года встретится хотя бы один невисокосный февраль.
+                val steps = months.coerceAtMost(24)
+                repeat(steps.toInt()) { date = date.plusMonths(1) }
+                date.plusMonths(months - steps)
+            }
+            RecurrenceUnit.YEARLY -> {
+                val anchor = runCatching { MonthDay.of(yearAnchor / 100, yearAnchor % 100) }
+                    .getOrNull() ?: MonthDay.from(start)
+                fun inYear(year: Int) = anchor.atYear(year).atTime(start.toLocalTime()).atZone(zone)
+                // Не добавляем вторую дату в текущий год при смене часового пояса.
+                val year = maxOf(start.year + 1, today.year)
+                val date = inYear(year)
+                if (date.toInstant().isAfter(Instant.ofEpochMilli(now))) date else inYear(year + 1)
+            }
         }
-        return if (next > now) next else null
+        val next = try {
+            val value = candidate.toInstant().toEpochMilli()
+            if (value > now) value else nextOccurrenceAfter(value, recurrence)
+        } catch (_: ArithmeticException) {
+            return null // Выход за диапазон epochMillis, например после импорта.
+        }
+        return next.takeIf { it > now && (recurrenceUntil == null || it <= recurrenceUntil) }
     }
 
     /**
@@ -108,11 +149,9 @@ object ReminderSchedule {
         dueAt: Long,
         recurrence: RecurrenceUnit,
         now: Long = System.currentTimeMillis(),
-    ): Long? {
-        if (recurrence == RecurrenceUnit.NONE) return null
-        val following = nextOccurrenceAfter(dueAt, recurrence)
-        return nextOccurrence(following, recurrence, now)
-    }
+        recurrenceUntil: Long? = null,
+        yearAnchor: Int = 0,
+    ): Long? = nextOccurrence(dueAt, recurrence, maxOf(dueAt, now), recurrenceUntil, yearAnchor)
 
     fun nextOccurrenceAfter(epochMillis: Long, recurrence: RecurrenceUnit): Long {
         val zoned = Instant.ofEpochMilli(epochMillis).atZone(DateUtils.zone)
@@ -168,6 +207,7 @@ object ReminderSchedule {
         val zone = DateUtils.zone
         return when (preset) {
             SnoozePreset.TEN_MINUTES -> now + 10 * 60_000L
+            SnoozePreset.FIFTEEN_MINUTES -> now + 15 * 60_000L
             SnoozePreset.ONE_HOUR -> now + 60 * 60_000L
             SnoozePreset.EVENING -> {
                 val zoned = Instant.ofEpochMilli(now).atZone(zone)

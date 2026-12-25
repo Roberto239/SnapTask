@@ -1,5 +1,7 @@
 package com.snaptask.app.vlm
 
+import com.snaptask.app.ocr.OcrLayout
+
 /**
  * Сжимает распознанный текст до значимых строк перед передачей языковой модели.
  * Это уменьшает промпт (и время prefill) в несколько раз, отбрасывая меню,
@@ -33,10 +35,14 @@ object OcrTextCompactor {
     private const val MAX_CHARS = 1200
 
     fun compact(ocrText: String): String {
-        val lines = ocrText.lines()
+        val lines = OcrLayout.clean(ocrText).lines()
             .map { WHITESPACE.replace(it, " ").trim() }
             .filter { it.isNotEmpty() }
         if (lines.isEmpty()) return ""
+        if (lines.any { " | " in it }) {
+            val layout = lines.filterNot(NOISE::containsMatchIn).joinToString("\n")
+            return limit(layout)
+        }
 
         val picked = sortedSetOf<Int>()
         for ((index, line) in lines.withIndex()) {
@@ -60,7 +66,7 @@ object OcrTextCompactor {
 
         if (picked.isEmpty()) {
             val usable = lines.indices.filter { !NOISE.containsMatchIn(lines[it]) }
-            picked += (if (usable.isEmpty()) lines.indices.toList() else usable).take(8)
+            picked += usable.take(8)
         } else if (picked.size <= 3) {
             val firstIndex = picked.first()
             val lastIndex = picked.last()
@@ -82,7 +88,10 @@ object OcrTextCompactor {
             }
         }
 
-        val result = picked.map { lines[it] }.distinct().joinToString("\n")
+        return limit(picked.map { lines[it] }.distinct().joinToString("\n"))
+    }
+
+    private fun limit(result: String): String {
         if (result.length <= MAX_CHARS) return result
         return result.substring(0, MAX_CHARS).substringBeforeLast('\n', result.substring(0, MAX_CHARS))
     }

@@ -7,14 +7,18 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+private const val TASK_WITH_DETAILS = """
+    SELECT tasks.*, categories.name AS categoryName, categories.color AS categoryColor,
+        (SELECT COUNT(*) FROM checklist_items c WHERE c.taskId = tasks.id) AS checklistTotal,
+        (SELECT COUNT(*) FROM checklist_items c WHERE c.taskId = tasks.id AND c.isDone = 1) AS checklistDone
+    FROM tasks LEFT JOIN categories ON tasks.categoryId = categories.id
+"""
+
 @Dao
 interface TaskDao {
 
     @Query(
-        """
-        SELECT tasks.*, categories.name AS categoryName, categories.color AS categoryColor
-        FROM tasks
-        LEFT JOIN categories ON tasks.categoryId = categories.id
+        TASK_WITH_DETAILS + """
         WHERE tasks.deletedAt IS NULL
         ORDER BY tasks.isCompleted ASC, tasks.dueAt IS NULL, tasks.dueAt ASC,
                  tasks.priority DESC, tasks.createdAt DESC
@@ -23,10 +27,7 @@ interface TaskDao {
     fun observeTasks(): Flow<List<TaskWithCategory>>
 
     @Query(
-        """
-        SELECT tasks.*, categories.name AS categoryName, categories.color AS categoryColor
-        FROM tasks
-        LEFT JOIN categories ON tasks.categoryId = categories.id
+        TASK_WITH_DETAILS + """
         WHERE tasks.deletedAt IS NOT NULL
         ORDER BY tasks.deletedAt DESC
         """,
@@ -34,20 +35,14 @@ interface TaskDao {
     fun observeDeletedTasks(): Flow<List<TaskWithCategory>>
 
     @Query(
-        """
-        SELECT tasks.*, categories.name AS categoryName, categories.color AS categoryColor
-        FROM tasks
-        LEFT JOIN categories ON tasks.categoryId = categories.id
+        TASK_WITH_DETAILS + """
         WHERE tasks.id = :id AND tasks.deletedAt IS NULL
         """,
     )
     fun observeTask(id: Long): Flow<TaskWithCategory?>
 
     @Query(
-        """
-        SELECT tasks.*, categories.name AS categoryName, categories.color AS categoryColor
-        FROM tasks
-        LEFT JOIN categories ON tasks.categoryId = categories.id
+        TASK_WITH_DETAILS + """
         WHERE tasks.id = :id AND tasks.deletedAt IS NULL
         """,
     )
@@ -55,6 +50,15 @@ interface TaskDao {
 
     @Query("SELECT * FROM tasks")
     suspend fun getAllTasks(): List<TaskEntity>
+
+    @Query("SELECT voicePath FROM tasks WHERE voicePath IS NOT NULL")
+    suspend fun allVoicePaths(): List<String>
+
+    @Query("UPDATE tasks SET updatedAt = :now WHERE id = (SELECT taskId FROM checklist_items WHERE id = :itemId)")
+    suspend fun touchChecklist(itemId: Long, now: Long)
+
+    @Query("UPDATE tasks SET sharedAt=:now, updatedAt=:now WHERE id=:id AND deletedAt IS NULL")
+    suspend fun markShared(id: Long, now: Long)
 
     @Insert
     suspend fun insert(task: TaskEntity): Long

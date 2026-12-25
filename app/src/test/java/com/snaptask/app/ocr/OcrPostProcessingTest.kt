@@ -5,6 +5,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OcrPostProcessingTest {
+    @Test
+    fun `reading crop recovers clipped digits and stays inside the image`() {
+        val line = TextBox(96, 304, 571, 333)
+        assertEquals(TextBox(82, 290, 585, 347), line.readingCrop(listOf(line), 1200, 800))
+        val edge = TextBox(1, 0, 98, 19)
+        assertEquals(TextBox(0, 0, 100, 20), edge.readingCrop(listOf(edge), 100, 20))
+    }
+
+    @Test
+    fun `reading crop shares the gap with adjacent rows and columns`() {
+        val line = TextBox(40, 30, 160, 50)
+        val grid = listOf(
+            line, TextBox(40, 0, 150, 25), TextBox(90, 56, 160, 76),
+            TextBox(5, 28, 36, 48), TextBox(160, 32, 180, 51),
+        )
+        assertEquals(TextBox(38, 28, 160, 53), line.readingCrop(grid, 200, 80))
+    }
+
 
     @Test
     fun `ctc collapses repeats and skips blank`() {

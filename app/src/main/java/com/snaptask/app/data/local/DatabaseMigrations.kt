@@ -128,3 +128,23 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
         )
     }
 }
+
+/** Leave all existing due times, attachments, checklist IDs and trash entries intact. */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN durationMinutes INTEGER")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN recurrenceUntil INTEGER")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN yearAnchor INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN escalationMinutes INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN voicePath TEXT")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN sharedAt INTEGER")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
+        db.execSQL("UPDATE tasks SET syncId=lower(hex(randomblob(16)))")
+        db.execSQL(
+            """UPDATE tasks SET yearAnchor=CAST(strftime('%m%d', dueAt/1000, 'unixepoch','localtime') AS INTEGER)
+                WHERE recurrenceUnit=6 AND dueAt IS NOT NULL AND dueAt BETWEEN 0 AND 253402300799000""",
+        )
+    }
+}
+
+val SNAP_TASK_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)

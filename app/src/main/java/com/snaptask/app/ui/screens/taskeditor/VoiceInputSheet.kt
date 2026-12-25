@@ -39,7 +39,6 @@ import com.snaptask.app.ui.icons.AppIcons
 @Composable
 fun VoiceInputSheet(
     phase: VoicePhase,
-    target: VoiceTarget,
     text: String,
     error: String?,
     onStop: () -> Unit,
@@ -50,7 +49,7 @@ fun VoiceInputSheet(
     ModalBottomSheet(
         onDismissRequest = onCancel,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(
             modifier = Modifier
@@ -122,14 +121,7 @@ fun VoiceInputSheet(
                 }
             } else if (phase == VoicePhase.LISTENING) {
                 Text(
-                    text = if (target == VoiceTarget.DESCRIPTION) {
-                        "Продиктуйте, что добавить в описание: «кабинет 12, взять полис и паспорт», " +
-                            "«позвонить перед выходом». Можно сказать «очисти описание»."
-                    } else {
-                        "Продиктуйте задачу: «завтра в 10 позвонить маме», " +
-                            "«каждый вторник в 19:00 тренировка» или " +
-                            "«купить продукты: молоко, хлеб, яйца»."
-                    },
+                    text = "«Завтра в 10 позвонить маме» или «добавь в описание кабинет 12».",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

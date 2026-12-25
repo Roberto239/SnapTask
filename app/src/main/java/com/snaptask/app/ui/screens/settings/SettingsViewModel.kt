@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.snaptask.app.data.CategoriesRepository
 import com.snaptask.app.data.backup.BackupService
+import com.snaptask.app.data.backup.LocalBackups
+import com.snaptask.app.data.backup.SnapshotKind
 import com.snaptask.app.data.local.CategoryEntity
 import com.snaptask.app.data.preferences.ThemePreferences
 import com.snaptask.app.domain.ThemeMode
@@ -28,7 +30,24 @@ class SettingsViewModel @Inject constructor(
     private val themePreferences: ThemePreferences,
     private val categoriesRepository: CategoriesRepository,
     private val backupService: BackupService,
+    private val backups: LocalBackups,
 ) : ViewModel() {
+
+    val snapshots = backups.snapshots
+
+    init {
+        viewModelScope.launch { backups.reload() }
+    }
+
+    fun snapshotNow() = runBackupTask {
+        backups.save(SnapshotKind.WEEKLY)
+        _backupMessage.value = "Локальная копия с вложениями сохранена"
+    }
+
+    fun restoreLocal(kind: SnapshotKind) = runBackupTask {
+        val result = backups.restore(kind)
+        _backupMessage.value = "Восстановлено задач: ${result.tasks}, фото: ${result.photos}"
+    }
 
     val themeMode: StateFlow<ThemeMode> = themePreferences.themeMode.stateIn(
         scope = viewModelScope,
@@ -75,8 +94,7 @@ class SettingsViewModel @Inject constructor(
             output.use { stream ->
                 val result = backupService.export(stream)
                 _backupMessage.value =
-                    "Копия сохранена: задач — ${result.tasks}, категорий — ${result.categories}, " +
-                        "фото — ${result.photos}"
+                    "Копия сохранена: задач — ${result.tasks}, категорий — ${result.categories}"
             }
         }
     }
@@ -87,7 +105,7 @@ class SettingsViewModel @Inject constructor(
                 context.contentResolver.openInputStream(uri)
             } ?: error("не удалось открыть файл")
             input.use { stream ->
-                val result = backupService.import(stream)
+                val result = backups.importExternal(stream)
                 _backupMessage.value =
                     "Копия восстановлена: задач — ${result.tasks}, категорий — ${result.categories}, " +
                         "фото — ${result.photos}"

@@ -127,15 +127,15 @@ class ParseqEngine @Inject constructor(
                 max(1, working.height / 2),
                 true,
             )
-            if (next !== working) working.recycle()
+            if (next !== working && working !== source) working.recycle()
             working = next
         }
         val scaled = Bitmap.createScaledBitmap(working, INPUT_WIDTH, INPUT_HEIGHT, true)
-        if (scaled !== working) working.recycle()
+        if (scaled !== working && working !== source) working.recycle()
 
         val pixels = IntArray(INPUT_WIDTH * INPUT_HEIGHT)
         scaled.getPixels(pixels, 0, INPUT_WIDTH, 0, 0, INPUT_WIDTH, INPUT_HEIGHT)
-        scaled.recycle()
+        if (scaled !== source) scaled.recycle()
 
         val area = INPUT_WIDTH * INPUT_HEIGHT
         val data = FloatArray(3 * area)
@@ -167,7 +167,7 @@ class ParseqEngine @Inject constructor(
             Log.i(
                 TAG,
                 "PARSeq-S tokens=${target.size} conf=${"%.3f".format(confidence)} " +
-                    "duration=${duration}ms raw='$rawText' norm='$text'",
+                    "duration=${duration}ms",
             )
             return ParseqResult(text = text, confidence = confidence, durationMs = duration)
         } finally {
@@ -354,7 +354,7 @@ class ParseqEngine @Inject constructor(
             setIntraOpNumThreads(4)
             setInterOpNumThreads(1)
         }
-        return environment.createSession(model, options).also {
+        return options.use { environment.createSession(model, it) }.also {
             Log.i(TAG, "Loaded $assetPath (${model.size / 1024} KiB)")
         }
     }

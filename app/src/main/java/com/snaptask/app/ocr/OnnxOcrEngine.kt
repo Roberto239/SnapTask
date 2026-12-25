@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.Log
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -26,6 +27,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -110,79 +113,30 @@ class OnnxOcrEngine @Inject constructor(
         }
     }
 
-    private fun recognizeLocked(imagePath: String): OcrResult {
-            val started = System.currentTimeMillis()
-            val bitmap = PhotoStorage.decodePhoto(imagePath, MAX_IMAGE_SIDE)
-                ?: return OcrResult.EMPTY
-
-            return try {
-                val detInput = buildDetectorInput(bitmap)
-                val probability = runDetector(detInput)
-                val modelBoxes = DbDetector.findBoxes(
-                    probability = probability,
-                    validWidth = detInput.scaledWidth,
-                    validHeight = detInput.scaledHeight,
-                )
-                Log.i(
-                    TAG,
-                    "Detect source=${bitmap.width}x${bitmap.height} boxes=${modelBoxes.size}",
-                )
-                if (modelBoxes.isEmpty()) {
-                    return OcrResult(
-                        text = "",
-                        lines = emptyList(),
-                        confidence = 0f,
-                        durationMs = System.currentTimeMillis() - started,
-                    )
-                }
-
-                val recognized = modelBoxes.mapNotNull { box ->
-                    recognizeBox(bitmap, box, detInput)
-                }
-                var lines = buildRows(recognized).filter { it.text.isNotBlank() }
-                var engineName = "PP-OCRv6"
-                val ppText = lines.joinToString("\n") { it.text }
-                val ppQuality = OcrQuality.assess(ppText)
-                val ppConfidence = averageConfidence(lines)
-                // Запускаем PARSeq не только на явном мусоре, но и когда PP-OCR
-                // сомневается (часть строк неосмысленна или низкая уверенность).
-                if (OcrQuality.shouldTryFallback(ppQuality, ppConfidence)) {
-                    val fallback = recognizeHandwriting(bitmap, modelBoxes, detInput)
-                    if (fallback.isNotEmpty()) {
-                        val fallbackText = fallback.joinToString("\n") { it.text }
-                        val fallbackQuality = OcrQuality.assess(fallbackText)
-                        val fallbackConfidence = averageConfidence(fallback)
-                        // Меняем результат, только если рукопись не хуже по осмысленным
-                        // строкам и заметно увереннее — иначе сохраняем хороший печатный текст.
-                        if (OcrQuality.preferFallback(ppQuality, ppConfidence, fallbackQuality, fallbackConfidence)) {
-                            lines = fallback
-                            engineName = "PARSeq-S"
-                        }
-                    }
-                }
-                val finalText = lines.joinToString("\n") { it.text }
-                val duration = System.currentTimeMillis() - started
-                val finalConfidence = averageConfidence(lines)
-                Log.i(
-                    TAG,
-                    "OCR engine=$engineName lines=${lines.size} " +
-                        "meaningful=${OcrQuality.assess(finalText).meaningfulLines}/${lines.size} " +
-                        "ppScore=${"%.2f".format(ppQuality.score)} ppConf=${"%.2f".format(ppConfidence)} " +
-                        "conf=${"%.2f".format(finalConfidence)} duration=${duration}ms",
-                )
-
-                OcrResult(
-                    text = finalText,
-                    lines = lines,
-                    confidence = finalConfidence,
-                    durationMs = duration,
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "OCR failed", e)
-                throw e
-            } finally {
-                if (!bitmap.isRecycled) bitmap.recycle()
+    private suspend fun recognizeLocked(imagePath: String): OcrResult {
+        val started = SystemClock.elapsedRealtime()
+        val bitmap = PhotoStorage.decodePhoto(imagePath, MAX_IMAGE_SIDE) ?: return OcrResult.EMPTY
+        try {
+            val boxes = detect(bitmap)
+            val printed = boxes.map { box ->
+                currentCoroutineContext().ensureActive()
+                recognizeBox(bitmap, box, box.readingCrop(boxes, bitmap.width, bitmap.height))
             }
+            val lines = retryUncertain(bitmap, printed).filter { it.text.isNotBlank() }
+            val text = OcrLayout.document(lines, bitmap.height)
+            val duration = SystemClock.elapsedRealtime() - started
+            Log.i(TAG, "OCR boxes=${boxes.size} lines=${lines.size} duration=${duration}ms")
+            return OcrResult(text, lines, averageConfidence(lines), duration)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun detect(bitmap: Bitmap): List<TextBox> {
+        val input = buildDetectorInput(bitmap)
+        return DbDetector.findBoxes(runDetector(input), input.scaledWidth, input.scaledHeight)
+            .take(MAX_BOXES)
+            .map { toSourceRect(it, input, bitmap) }
     }
 
     private fun createSession(assetPath: String): OrtSession {
@@ -192,13 +146,17 @@ class OnnxOcrEngine @Inject constructor(
             setIntraOpNumThreads(4)
             setInterOpNumThreads(1)
         }
-        return environment.createSession(model, options).also {
+        return options.use { environment.createSession(model, it) }.also {
             Log.i(TAG, "Loaded $assetPath in ${model.size / 1024} KiB")
         }
     }
 
     private fun buildDetectorInput(source: Bitmap): DetectorInput {
-        val scale = min(1f, MAX_DETECTOR_SIDE / max(source.width, source.height).toFloat())
+        // Увеличиваем разрешение узких скриншотов в пределах площади обычного кадра.
+        val longSide = max(source.width, source.height).toFloat()
+        val shortSide = min(source.width, source.height).toFloat()
+        val limit = if (longSide / shortSide >= 1.8f) SCREEN_DETECTOR_SIDE else MAX_DETECTOR_SIDE
+        val scale = min(1f, limit / longSide)
         val scaledWidth = max(32, (source.width * scale).roundToInt())
         val scaledHeight = max(32, (source.height * scale).roundToInt())
         val inputWidth = ((scaledWidth + 31) / 32) * 32
@@ -217,7 +175,7 @@ class OnnxOcrEngine @Inject constructor(
 
         val pixels = IntArray(inputWidth * inputHeight)
         input.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
-        val data = FloatArray(3 * inputWidth * inputHeight)
+        val data = floatBuffer(3 * inputWidth * inputHeight)
         val area = inputWidth * inputHeight
         for (i in pixels.indices) {
             val color = pixels[i]
@@ -225,9 +183,9 @@ class OnnxOcrEngine @Inject constructor(
             val green = (color shr 8) and 0xFF
             val blue = color and 0xFF
             // PaddleOCR работает с BGR и нормализацией ImageNet.
-            data[i] = (blue / 255f - 0.485f) / 0.229f
-            data[area + i] = (green / 255f - 0.456f) / 0.224f
-            data[2 * area + i] = (red / 255f - 0.406f) / 0.225f
+            data.put(i, (blue / 255f - 0.485f) / 0.229f)
+            data.put(area + i, (green / 255f - 0.456f) / 0.224f)
+            data.put(2 * area + i, (red / 255f - 0.406f) / 0.225f)
         }
         input.recycle()
 
@@ -244,154 +202,106 @@ class OnnxOcrEngine @Inject constructor(
 
     private fun runDetector(input: DetectorInput): Array<FloatArray> {
         val shape = longArrayOf(1, 3, input.height.toLong(), input.width.toLong())
-        OnnxTensor.createTensor(environment, directFloats(input.data), shape).use { tensor ->
+        OnnxTensor.createTensor(environment, input.data, shape).use { tensor ->
             ensureDetector().run(mapOf("x" to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
                 val value = result.get(0).value as Array<Array<Array<FloatArray>>>
-                return Array(input.height) { y ->
-                    FloatArray(input.width) { x -> value[0][0][y][x] }
-                }
+                return value[0][0]
             }
         }
     }
 
     private fun recognizeBox(
         source: Bitmap,
-        box: TextBox,
-        det: DetectorInput,
-    ): RecognizedLine? {
-        val rect = toSourceRect(box, det, source)
-        val left = rect.left
-        val top = rect.top
-        val right = rect.right
-        val bottom = rect.bottom
-
-        val marginX = ((right - left) * 0.02f).roundToInt().coerceAtLeast(1)
-        val marginY = ((bottom - top) * 0.06f).roundToInt().coerceAtLeast(1)
-        val x = (left - marginX).coerceIn(0, source.width - 1)
-        val y = (top - marginY).coerceIn(0, source.height - 1)
-        val cropWidth = (right + marginX).coerceIn(x + 1, source.width) - x
-        val cropHeight = (bottom + marginY).coerceIn(y + 1, source.height) - y
-
-        val crop = Bitmap.createBitmap(source, x, y, cropWidth, cropHeight)
+        rect: TextBox,
+        crop: TextBox,
+    ): OcrLine {
         val targetHeight = 48
-        var targetWidth = (cropWidth * targetHeight.toFloat() / cropHeight)
+        var targetWidth = (crop.width * targetHeight.toFloat() / crop.height)
             .roundToInt()
             .coerceIn(16, MAX_RECOGNIZER_WIDTH)
         targetWidth = ((targetWidth + 7) / 8) * 8
-        val scaled = Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true)
-        if (scaled !== crop) crop.recycle()
+        val scaled = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+        Canvas(scaled).drawBitmap(
+            source, Rect(crop.left, crop.top, crop.right, crop.bottom),
+            Rect(0, 0, targetWidth, targetHeight), Paint(Paint.FILTER_BITMAP_FLAG),
+        )
 
         val pixels = IntArray(targetWidth * targetHeight)
         scaled.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
         scaled.recycle()
 
-        val data = FloatArray(3 * targetWidth * targetHeight)
-        val area = targetWidth * targetHeight
+        // Правое нулевое поле после нормализации, как при обучении Paddle.
+        // Без него модель часто теряет день месяца и последнюю цифру короткого времени.
+        val inputWidth = max(MIN_RECOGNIZER_WIDTH, targetWidth)
+        val area = inputWidth * targetHeight
+        val data = floatBuffer(3 * area)
         for (i in pixels.indices) {
             val color = pixels[i]
             val red = (color shr 16) and 0xFF
             val green = (color shr 8) and 0xFF
             val blue = color and 0xFF
-            data[i] = (blue / 255f - 0.5f) / 0.5f
-            data[area + i] = (green / 255f - 0.5f) / 0.5f
-            data[2 * area + i] = (red / 255f - 0.5f) / 0.5f
+            val j = (i / targetWidth) * inputWidth + i % targetWidth
+            data.put(j, (blue / 255f - 0.5f) / 0.5f)
+            data.put(area + j, (green / 255f - 0.5f) / 0.5f)
+            data.put(2 * area + j, (red / 255f - 0.5f) / 0.5f)
         }
 
-        val shape = longArrayOf(1, 3, targetHeight.toLong(), targetWidth.toLong())
-        OnnxTensor.createTensor(environment, directFloats(data), shape).use { tensor ->
+        val shape = longArrayOf(1, 3, targetHeight.toLong(), inputWidth.toLong())
+        OnnxTensor.createTensor(environment, data, shape).use { tensor ->
             ensureRecognizer().run(mapOf("x" to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
                 val output = result.get(0).value as Array<Array<FloatArray>>
-                if (output.isEmpty()) return null
                 val probabilities = Array(output[0].size) { index ->
                     CtcDecoder.toProbabilities(output[0][index])
                 }
                 val decoded = CtcDecoder.decode(probabilities, dictionary)
-                if (decoded.text.isBlank()) return null
-                return RecognizedLine(
-                    text = decoded.text,
-                    confidence = decoded.confidence,
-                    left = left,
-                    top = top,
-                    right = right,
-                    bottom = bottom,
-                )
+                return OcrLine(decoded.text.trim(), decoded.confidence, rect)
             }
         }
     }
 
-    private fun toSourceRect(box: TextBox, det: DetectorInput, source: Bitmap): SourceRect {
+    private fun toSourceRect(box: TextBox, det: DetectorInput, source: Bitmap): TextBox {
         val left = (box.left / det.scaleX).roundToInt().coerceIn(0, source.width - 1)
         val top = (box.top / det.scaleY).roundToInt().coerceIn(0, source.height - 1)
         val right = ((box.right + 1) / det.scaleX).roundToInt().coerceIn(left + 1, source.width)
         val bottom = ((box.bottom + 1) / det.scaleY).roundToInt().coerceIn(top + 1, source.height)
-        return SourceRect(left, top, right, bottom)
+        return TextBox(left, top, right, bottom)
     }
 
-    /**
-     * Рукописный fallback: берём только вытянутые по горизонтали рамки
-     * (формулы и вертикальные надписи отсекаются) и распознаём каждую строку
-     * отдельно, потому что PARSeq-S плохо читает склеенные строки.
-     */
-    private fun recognizeHandwriting(
-        source: Bitmap,
-        boxes: List<TextBox>,
-        det: DetectorInput,
-    ): List<OcrLine> {
-        val wideBoxes = boxes
-            .map { toSourceRect(it, det, source) }
-            .filter { rect ->
-                val width = rect.right - rect.left
-                val height = rect.bottom - rect.top
-                width >= 24 && height >= 10 && width.toFloat() / height >= 0.75f
+    /** Проверяем каждую сомнительную рамку отдельно: хороший печатный текст вокруг остаётся на месте. */
+    private suspend fun retryUncertain(source: Bitmap, printed: List<OcrLine>): List<OcrLine> {
+        val dense = printed.size >= 12 && printed.count { it.confidence > .9f } >= printed.size / 2
+        var budget = if (dense) 4 else MAX_HANDWRITING_BOXES
+        return printed.flatMap { line ->
+            val box = requireNotNull(line.box)
+            if (budget <= 0 || !OcrQuality.shouldRetry(line, dense, source.height)) return@flatMap listOf(line)
+            val parts = splitIntoLines(source, box)
+            if (parts.size > budget) return@flatMap listOf(line)
+            val candidates = parts.mapNotNull { rect ->
+                currentCoroutineContext().ensureActive()
+                budget--
+                val read = try {
+                    parseqEngine.recognizeLine(source, rect.left, rect.top, rect.right, rect.bottom)
+                } catch (e: Exception) {
+                    Log.w(TAG, "PARSeq-S failed", e)
+                    budget = 0
+                    null
+                } ?: return@mapNotNull null
+                if (read.confidence < MIN_HANDWRITING_CONFIDENCE || !HandwritingText.isPlausibleText(read.text)) {
+                    return@mapNotNull null
+                }
+                OcrLine(read.text.trim(), read.confidence, rect)
             }
-            .sortedWith(compareBy<SourceRect> { it.top }.thenBy { it.left })
-        if (wideBoxes.isEmpty()) return emptyList()
-
-        // Детектор иногда склеивает соседние рукописные строки в одну рамку.
-        // Разбиваем такие рамки на строки по профилю чернил и читаем по одной.
-        val candidates = ArrayList<SourceRect>()
-        for (box in wideBoxes) {
-            candidates += splitIntoLines(source, box)
-            if (candidates.size >= MAX_HANDWRITING_BOXES) break
-        }
-        val linesToRead = candidates.take(MAX_HANDWRITING_BOXES)
-        val matched = ArrayList<RecognizedLine>()
-        for (rect in linesToRead) {
-            val result = try {
-                parseqEngine.recognizeLine(
-                    source = source,
-                    left = rect.left,
-                    top = rect.top,
-                    right = rect.right,
-                    bottom = rect.bottom,
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "PARSeq-S failed", e)
-                null
-            }
-            if (result == null) continue
-            val text = result.text.trim()
-            if (text.isBlank() || result.confidence < MIN_HANDWRITING_CONFIDENCE) continue
-            if (!HandwritingText.isPlausibleText(text)) continue
-            matched += RecognizedLine(
-                text = text,
-                confidence = result.confidence,
-                left = rect.left,
-                top = rect.top,
-                right = rect.right,
-                bottom = rect.bottom,
+            val useRetry = OcrQuality.preferFallback(
+                OcrQuality.assess(line.text), line.confidence,
+                OcrQuality.assess(candidates.joinToString("\n") { it.text }), averageConfidence(candidates),
             )
+            if (useRetry) candidates else listOf(line)
         }
-        Log.i(
-            TAG,
-            "Handwriting fallback wide=${wideBoxes.size} lines=${linesToRead.size} accepted=${matched.size}",
-        )
-        return buildRows(matched).filter { it.text.isNotBlank() }
     }
 
-    private fun splitIntoLines(source: Bitmap, rect: SourceRect): List<SourceRect> {
+    private fun splitIntoLines(source: Bitmap, rect: TextBox): List<TextBox> {
         val width = rect.right - rect.left
         val height = rect.bottom - rect.top
         if (width < 24 || height < 16 || width.toLong() * height > MAX_SPLIT_PIXELS) {
@@ -415,7 +325,7 @@ class OnnxOcrEngine @Inject constructor(
         val parts = HandwritingSplitter.split(luminance, width, height)
         if (parts.size <= 1) return listOf(rect)
         return parts.map { part ->
-            SourceRect(
+            TextBox(
                 left = rect.left + part.left,
                 top = rect.top + part.top,
                 right = rect.left + part.right,
@@ -424,58 +334,16 @@ class OnnxOcrEngine @Inject constructor(
         }
     }
 
-    /**
-     * Склеивает отдельные рамки, попавшие на одну визуальную строку:
-     * слева направо через пробел. Так строки читаются в естественном порядке.
-     */
-    private fun buildRows(items: List<RecognizedLine>): List<OcrLine> {
-        if (items.isEmpty()) return emptyList()
-        val sorted = items.sortedBy { (it.top + it.bottom) / 2f }
-        val rows = ArrayList<TextRow>()
-        for (item in sorted) {
-            val height = max(1, item.bottom - item.top)
-            var placed = false
-            for (row in rows) {
-                val overlap = min(item.bottom, row.bottom) - max(item.top, row.top)
-                if (overlap > 0.45f * min(height, row.height)) {
-                    row.items += item
-                    row.top = min(row.top, item.top)
-                    row.bottom = max(row.bottom, item.bottom)
-                    row.height = max(row.height, height)
-                    placed = true
-                    break
-                }
-            }
-            if (!placed) {
-                rows += TextRow(item.top, item.bottom, height, mutableListOf(item))
-            }
-        }
-        return rows
-            .sortedBy { (it.top + it.bottom) / 2f }
-            .map { row ->
-                val parts = row.items.sortedBy { it.left }
-                OcrLine(
-                    text = parts.joinToString(" ") { it.text.trim() }.trim(),
-                    confidence = parts.map { it.confidence }.average().toFloat(),
-                )
-            }
-            .filter { it.text.isNotBlank() }
-    }
-
     private fun averageConfidence(lines: List<OcrLine>): Float =
         if (lines.isEmpty()) 0f else lines.map { it.confidence }.average().toFloat()
 
-    private fun directFloats(data: FloatArray): FloatBuffer =
-        ByteBuffer.allocateDirect(data.size * Float.SIZE_BYTES)
+    private fun floatBuffer(size: Int): FloatBuffer =
+        ByteBuffer.allocateDirect(size * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
-            .apply {
-                put(data)
-                rewind()
-            }
 
     private data class DetectorInput(
-        val data: FloatArray,
+        val data: FloatBuffer,
         val width: Int,
         val height: Int,
         val scaledWidth: Int,
@@ -484,34 +352,14 @@ class OnnxOcrEngine @Inject constructor(
         val scaleY: Float,
     )
 
-    private data class SourceRect(
-        val left: Int,
-        val top: Int,
-        val right: Int,
-        val bottom: Int,
-    )
-
-    private data class RecognizedLine(
-        val text: String,
-        val confidence: Float,
-        val left: Int,
-        val top: Int,
-        val right: Int,
-        val bottom: Int,
-    )
-
-    private data class TextRow(
-        var top: Int,
-        var bottom: Int,
-        var height: Int,
-        val items: MutableList<RecognizedLine>,
-    )
-
     private companion object {
         const val TAG = "SnapTaskOcr"
         const val DICTIONARY_SIZE = 850
         const val MAX_IMAGE_SIDE = 1600
         const val MAX_DETECTOR_SIDE = 960f
+        const val SCREEN_DETECTOR_SIDE = 1280f
+        const val MAX_BOXES = 144
+        const val MIN_RECOGNIZER_WIDTH = 256
         const val MAX_RECOGNIZER_WIDTH = 1280
         const val MAX_HANDWRITING_BOXES = 20
         const val MIN_HANDWRITING_CONFIDENCE = 0.55f

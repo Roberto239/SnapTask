@@ -49,6 +49,7 @@ import com.snaptask.app.domain.ThemeMode
 import com.snaptask.app.ui.theme.WallpaperPreview
 import kotlin.math.absoluteValue
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 
 /** Доля высоты экрана, которую занимает нижнее окно обоев; остаток сверху — зона закрытия. */
 private const val SHEET_HEIGHT_FRACTION = 0.88f
@@ -71,10 +72,11 @@ fun WallpaperPickerDialog(
     val currentMode = wallpapers[pagerState.currentPage]
     val noRipple = remember { MutableInteractionSource() }
 
-    // Применяем обои, когда страница после свайпа остановилась.
+    // У базовых тем первая страница — «Небула». Открытие окна само по себе её не выбирает.
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
+            .drop(1)
             .collect { page -> onSelect(wallpapers[page]) }
     }
 
@@ -127,7 +129,7 @@ fun WallpaperPickerDialog(
                                 .size(width = 36.dp, height = 4.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                 ),
                         )
                     }
@@ -161,7 +163,14 @@ fun WallpaperPickerDialog(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .aspectRatio(9f / 20f)
-                                    .padding(vertical = 12.dp),
+                                    .padding(vertical = 12.dp)
+                                    .then(
+                                        if (page == pagerState.settledPage && pageMode != selected) {
+                                            Modifier
+                                                .semantics { contentDescription = "Выбрать обои «${pageMode.label}»" }
+                                                .clickable { onSelect(pageMode) }
+                                        } else Modifier,
+                                    ),
                             )
                         }
                     }
@@ -257,7 +266,7 @@ private fun PagerDots(count: Int, current: Int) {
                         if (isCurrent) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                         },
                     ),
             )

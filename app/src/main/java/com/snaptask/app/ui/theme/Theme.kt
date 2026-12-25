@@ -22,6 +22,7 @@ val LocalWallpaperTheme = staticCompositionLocalOf<ThemeMode?> { null }
 private val DarkColors = darkColorScheme(
     primary = Blue,
     onPrimary = Color.White,
+    inversePrimary = BlueDark,
     primaryContainer = Color(0xFF1B2A4A),
     onPrimaryContainer = Color(0xFFDCE6FF),
     secondary = Purple,
@@ -37,8 +38,15 @@ private val DarkColors = darkColorScheme(
     surfaceVariant = SurfaceVariantDark,
     onSurfaceVariant = MutedDark,
     outline = OutlineDark,
+    outlineVariant = Color(0xFF40485D),
     error = ErrorRed,
     onError = Color.White,
+    surfaceTint = Blue,
+    surfaceContainerLowest = Color(0xFF0C0F16),
+    surfaceContainerLow = Color(0xFF171B26),
+    surfaceContainer = Color(0xFF1D2230),
+    surfaceContainerHigh = Color(0xFF262C3C),
+    surfaceContainerHighest = Color(0xFF30374A),
 )
 
 private val LightColors = lightColorScheme(
@@ -59,7 +67,15 @@ private val LightColors = lightColorScheme(
     surfaceVariant = SurfaceVariantLight,
     onSurfaceVariant = MutedLight,
     outline = OutlineLight,
+    outlineVariant = Color(0xFFD5DBE8),
     error = Color(0xFFB3261E),
+    onError = Color.White,
+    surfaceTint = BlueDark,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F7FC),
+    surfaceContainer = Color(0xFFEEF1F8),
+    surfaceContainerHigh = Color(0xFFE8ECF5),
+    surfaceContainerHighest = Color(0xFFE2E7F2),
 )
 
 /** «Небула»: тёмно-фиолетовая тема с пурпурной туманностью на фоне. */
@@ -90,16 +106,16 @@ private val NebulaColors = darkColorScheme(
     onError = Color(0xFF3B0710),
     errorContainer = Color(0xFF5B1430),
     onErrorContainer = Color(0xFFFFD9E2),
-    outline = Color(0xFF5A4380),
-    outlineVariant = Color(0xFF3A2A5C),
+    outline = Color(0xFFA98AD6),
+    outlineVariant = Color(0xFF876BB8),
     scrim = Color.Black,
     surfaceBright = Color(0xFF3A2360),
     surfaceDim = Color(0xFF0B0518),
-    surfaceContainerLowest = Color(0xF00D061D),
-    surfaceContainerLow = Color(0xEB150B29),
-    surfaceContainer = Color(0xF01B0F33),
-    surfaceContainerHigh = Color(0xF5221340),
-    surfaceContainerHighest = Color(0xF52A184D),
+    surfaceContainerLowest = Color(0xFA0D061D),
+    surfaceContainerLow = Color(0xF7150B29),
+    surfaceContainer = Color(0xF91B0F33),
+    surfaceContainerHigh = Color(0xFA221340),
+    surfaceContainerHighest = Color(0xFB2A184D),
 )
 
 /** «Галактика»: тёмно-фиолетовое звёздное небо с полосой галактики на фоне. */
@@ -130,21 +146,22 @@ private val GalaxyColors = darkColorScheme(
     onError = Color(0xFF3B0710),
     errorContainer = Color(0xFF5B1430),
     onErrorContainer = Color(0xFFFFD9E2),
-    outline = Color(0xFF4A417A),
-    outlineVariant = Color(0xFF2E2655),
+    outline = Color(0xFF9A93D4),
+    outlineVariant = Color(0xFF746DB0),
     scrim = Color.Black,
     surfaceBright = Color(0xFF352A68),
     surfaceDim = Color(0xFF06030F),
-    surfaceContainerLowest = Color(0xF00A0620),
-    surfaceContainerLow = Color(0xEB120B2B),
-    surfaceContainer = Color(0xF0170F36),
-    surfaceContainerHigh = Color(0xF51E1543),
-    surfaceContainerHighest = Color(0xF5261B50),
+    surfaceContainerLowest = Color(0xFA0A0620),
+    surfaceContainerLow = Color(0xF7120B2B),
+    surfaceContainer = Color(0xF9170F36),
+    surfaceContainerHigh = Color(0xFA1E1543),
+    surfaceContainerHighest = Color(0xFB261B50),
 )
 
 /**
- * Тёмная схема для фотообоев: поверхности полупрозрачные, с оттенком обоев,
- * поэтому карточки читаются на любом фоне, а сам фон остаётся виден.
+ * Тёмная схема для фотообоев: поверхности почти непрозрачные, с оттенком обоев,
+ * а контуры и заливки элементов управления достаточно контрастные, чтобы
+ * кнопки, поля и чипы не сливались с пёстрым фоном.
  */
 private fun photoWallpaperColors(
     base: Long,
@@ -164,7 +181,7 @@ private fun photoWallpaperColors(
         onPrimary = Color(onAccent),
         primaryContainer = lerp(baseColor, accentColor, 0.34f),
         onPrimaryContainer = Color(0xFFFCEBFF),
-        inversePrimary = accentColor,
+        inversePrimary = lerp(baseColor, accentColor, 0.25f),
         secondary = secondaryColor,
         onSecondary = Color(onAccent),
         secondaryContainer = lerp(baseColor, secondaryColor, 0.30f),
@@ -175,9 +192,9 @@ private fun photoWallpaperColors(
         onTertiaryContainer = Color(0xFFFFE8F4),
         background = baseColor,
         onBackground = onBackground,
-        surface = container.copy(alpha = 0.90f),
+        surface = container.copy(alpha = 0.97f),
         onSurface = onBackground,
-        surfaceVariant = lerp(container, accentColor, 0.16f).copy(alpha = 0.90f),
+        surfaceVariant = lerp(container, accentColor, 0.16f).copy(alpha = 0.97f),
         onSurfaceVariant = lerp(Color(0xFFE8DEF5), accentColor, 0.12f),
         surfaceTint = accentColor,
         inverseSurface = onBackground,
@@ -186,16 +203,16 @@ private fun photoWallpaperColors(
         onError = Color(0xFF3B0710),
         errorContainer = Color(0xFF5B1430),
         onErrorContainer = Color(0xFFFFD9E2),
-        outline = lerp(container, accentColor, 0.42f),
-        outlineVariant = lerp(container, accentColor, 0.24f),
+        outline = lerp(container, accentColor, 0.85f),
+        outlineVariant = lerp(container, accentColor, 0.70f),
         scrim = Color.Black,
         surfaceBright = lerp(container, accentColor, 0.24f),
         surfaceDim = baseColor,
-        surfaceContainerLowest = baseColor.copy(alpha = 0.92f),
-        surfaceContainerLow = container.copy(alpha = 0.88f),
-        surfaceContainer = container.copy(alpha = 0.90f),
-        surfaceContainerHigh = lerp(container, accentColor, 0.06f).copy(alpha = 0.93f),
-        surfaceContainerHighest = lerp(container, accentColor, 0.10f).copy(alpha = 0.95f),
+        surfaceContainerLowest = baseColor.copy(alpha = 0.98f),
+        surfaceContainerLow = container.copy(alpha = 0.96f),
+        surfaceContainer = container.copy(alpha = 0.97f),
+        surfaceContainerHigh = lerp(container, accentColor, 0.08f).copy(alpha = 0.975f),
+        surfaceContainerHighest = lerp(container, accentColor, 0.14f).copy(alpha = 0.98f),
     )
 }
 

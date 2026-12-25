@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -18,10 +19,15 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -34,6 +40,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.snaptask.app.data.TaskEdits
 import com.snaptask.app.ui.screens.calendar.CalendarScreen
 import com.snaptask.app.ui.screens.settings.SettingsScreen
 import com.snaptask.app.ui.screens.taskeditor.TaskEditorScreen
@@ -41,6 +48,7 @@ import com.snaptask.app.ui.screens.tasks.TasksScreen
 import com.snaptask.app.ui.theme.LocalWallpaperTheme
 import com.snaptask.app.ui.theme.WallpaperBackground
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 private const val HOME_ROUTE = "home"
 private const val TASK_EDITOR_ROUTE = "taskEditor"
@@ -64,6 +72,7 @@ enum class TopLevelDestination(
 
 @Composable
 fun SnapTaskRoot(
+    taskEdits: TaskEdits,
     openTaskId: Long? = null,
     onTaskOpened: () -> Unit = {},
     openSharedToken: Int = 0,
@@ -79,6 +88,25 @@ fun SnapTaskRoot(
         TopLevelDestination.entries.size
     }
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(taskEdits) {
+        taskEdits.notice.collectLatest { notice ->
+            notice ?: return@collectLatest
+            val result = snackbar.showSnackbar(
+                notice.message, "Отменить", withDismissAction = true, duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                // undo() clears the notice, which restarts collectLatest. Run it in the screen
+                // scope so the cancellation of this collector cannot turn a successful undo into
+                // a false "task changed" message.
+                scope.launch {
+                    if (!runCatching { taskEdits.undo(notice.token) }.getOrDefault(false)) {
+                        snackbar.showSnackbar("Задача изменилась. Отмена недоступна")
+                    }
+                }
+            } else taskEdits.dismiss(notice.token)
+        }
+    }
 
     LaunchedEffect(openTaskId) {
         val taskId = openTaskId ?: return@LaunchedEffect
@@ -90,9 +118,7 @@ fun SnapTaskRoot(
 
     LaunchedEffect(openSharedToken) {
         if (openSharedToken <= 0) return@LaunchedEffect
-        navController.navigate(taskEditorRoute()) {
-            launchSingleTop = true
-        }
+        navController.navigate(taskEditorRoute(action = "share"))
         onSharedOpened()
     }
 
@@ -131,14 +157,13 @@ fun SnapTaskRoot(
             WallpaperBackground(mode = wallpaperTheme, modifier = Modifier.fillMaxSize())
         }
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.imePadding()) },
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             bottomBar = {
                 if (showBottomBar) {
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(
-                            alpha = if (wallpaperTheme != null) 0.78f else 0.96f,
-                        ),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         TopLevelDestination.entries.forEachIndexed { index, destination ->
                             NavigationBarItem(
@@ -153,7 +178,11 @@ fun SnapTaskRoot(
                                 },
                                 label = { Text(destination.label) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 ),
                             )
                         }

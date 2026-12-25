@@ -4,9 +4,11 @@ import android.app.Application
 import com.snaptask.app.data.DefaultDataSeeder
 import com.snaptask.app.data.PhotoStorage
 import com.snaptask.app.data.TasksRepository
+import com.snaptask.app.data.backup.WeeklyBackupJob
 import com.snaptask.app.di.ApplicationScope
 import com.snaptask.app.domain.ModelMemory
 import com.snaptask.app.notifications.ReminderNotifications
+import com.snaptask.app.notifications.ReminderCoordinator
 import com.snaptask.app.ocr.OcrEngine
 import com.snaptask.app.vlm.QwenEventEngine
 import dagger.hilt.android.HiltAndroidApp
@@ -22,6 +24,9 @@ class SnapTaskApp : Application() {
 
     @Inject
     lateinit var reminderNotifications: ReminderNotifications
+
+    @Inject
+    lateinit var reminderCoordinator: ReminderCoordinator
 
     @Inject
     lateinit var tasksRepository: TasksRepository
@@ -42,11 +47,14 @@ class SnapTaskApp : Application() {
     override fun onCreate() {
         super.onCreate()
         reminderNotifications.createChannel()
+        reminderCoordinator.start()
+        WeeklyBackupJob.schedule(this)
         dataSeeder.seed()
         scope.launch {
-            tasksRepository.rescheduleAll(notifyOverdue = false)
+            // ReminderCoordinator owns alarm restoration: calling rescheduleAll here would
+            // cancel and recreate already pending deliveries during a cold start.
             runCatching {
-                photoStorage.cleanupOrphans(tasksRepository.allAttachmentUris().toSet())
+                photoStorage.cleanupOrphans(tasksRepository.attachmentPaths())
             }
         }
     }

@@ -30,4 +30,12 @@ data class TaskEntity(
     val recurrenceUnit: Int = 0,
     @ColumnInfo(defaultValue = "''") val reminderOffsets: String = "",
     val deletedAt: Long? = null,
+    /** Relative to dueAt, so advancing a recurring class keeps the interval. */
+    val durationMinutes: Int? = null,
+    val recurrenceUntil: Long? = null,
+    @ColumnInfo(defaultValue = "0") val yearAnchor: Int = 0,
+    @ColumnInfo(defaultValue = "0") val escalationMinutes: Int = 0,
+    val voicePath: String? = null,
+    val sharedAt: Long? = null,
+    @ColumnInfo(defaultValue = "''") val syncId: String = java.util.UUID.randomUUID().toString(),
 )

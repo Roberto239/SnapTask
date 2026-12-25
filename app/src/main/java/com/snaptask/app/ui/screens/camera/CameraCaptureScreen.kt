@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.snaptask.app.ui.components.snapScreenBackground
 import com.snaptask.app.ui.icons.AppIcons
 import java.io.File
 
@@ -160,7 +162,7 @@ fun CameraCaptureScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.35f))
+                .background(Color.Black.copy(alpha = 0.65f))
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -186,6 +188,18 @@ fun CameraCaptureScreen(
             }
         }
 
+        // Нижний затемняющий градиент, чтобы подпись и кнопка съёмки читались на светлой сцене.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(280.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                    ),
+                ),
+        )
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -204,7 +218,7 @@ fun CameraCaptureScreen(
             }
             Text(
                 text = "Фото хранится только на этом устройстве",
-                color = Color.White.copy(alpha = 0.75f),
+                color = Color.White,
                 style = MaterialTheme.typography.labelMedium,
             )
             Spacer(Modifier.height(14.dp))
@@ -238,6 +252,7 @@ private fun CameraPermissionScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .snapScreenBackground()
             .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
