@@ -12,9 +12,9 @@ description: Подготовка релиза SnapTask — проверка APK
 тесты, docs, Room schema, `.opencode/` и публичный `public-key.der`; секреты,
 keystore, `local.properties`, сборки, APK и логи не добавляй. Push и тег
 приватного репозитория `Roberto239/SnapTask` выполняй только после отдельного
-подтверждения пользователя. Публичный `Roberto239/SnapTask-releases` не делай
-приватным: без анонимного доступа приложение не сможет получать `update.json`
-и APK.
+подтверждения пользователя. Единственный репозиторий `Roberto239/SnapTask`
+публичный: исходники и выпуски лежат в нём, отдельного `SnapTask-releases` нет.
+Версия фиксирована: `1.5.0` / `versionCode 17`, без повышения номера и `revision`.
 
 ## Перед релизом
 
@@ -43,7 +43,7 @@ keystore, `local.properties`, сборки, APK и логи не добавля�
    Никогда не добавляй `keystore.properties`, `keystore/`, `local.properties`, `build/`, APK/AAB, логи, приватные ключи. `public-key.der` — можно и нужно; приватный ключ обновлений — только вне репозитория.
 7. Независимая приёмка: при наличии запусти subagent `release-verifier` и `docs-code-auditor`; исправь подтверждённые находки.
 8. Коммит/тег/push — только по команде пользователя. Сообщение коммита в стиле истории (`release: SnapTask X.Y.Z — краткое описание`). Перед push перепроверь `git status` и что не добавлены секреты.
-9. Публикация обновлений — отдельный skill `snaptask-updates` (репозиторий `Roberto239/SnapTask-releases`).
+9. Публикация обновлений — отдельный skill `snaptask-updates` (репозиторий `Roberto239/SnapTask`).
 
 ## Что не заявлять без проверки
 

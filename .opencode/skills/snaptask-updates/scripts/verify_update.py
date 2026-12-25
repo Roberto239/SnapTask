@@ -57,7 +57,7 @@ def main() -> None:
         print("APK size and SHA-256 match")
     if args.tag:
         name = f"{manifest['sha256']}.apk"
-        url = f"https://github.com/Roberto239/SnapTask-releases/releases/download/{args.tag}/{name}"
+        url = f"https://github.com/Roberto239/SnapTask/releases/download/{args.tag}/{name}"
         if not args.apk or Path(args.apk).name != name or manifest["apkUrl"] != url or args.tag != "v" + manifest["versionName"]:
             raise SystemExit("Production tag, asset name or URL mismatch")
 

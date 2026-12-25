@@ -42,4 +42,10 @@ interface VlmEngine {
         ocrText: String,
         context: ExtractionContext = ExtractionContext(),
     ): List<EventExtraction> = listOf(extractEvent(ocrText, context))
+
+    /** Для снимка принудительно запускаем модель: она заполняет и название, и описание/детали. */
+    suspend fun describeEvents(
+        ocrText: String,
+        context: ExtractionContext = ExtractionContext(),
+    ): List<EventExtraction> = extractEvents(ocrText, context)
 }

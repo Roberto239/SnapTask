@@ -5,7 +5,7 @@ param(
 
 # Exercise the same anonymous entry point as the phone. Do not log redirect URLs.
 $ErrorActionPreference = 'Stop'
-$repo = 'Roberto239/SnapTask-releases'
+$repo = 'Roberto239/SnapTask'
 $base = "https://github.com/$repo/releases"
 $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" `
     -Headers @{ 'User-Agent' = 'snaptask-check' } -TimeoutSec 30

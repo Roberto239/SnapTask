@@ -13,14 +13,18 @@ internal class QwenOutput(private val tokenizer: QwenTokenizer, private val rows
     private val field = ArrayList<Int>()
     private var detail = false
     private var row = 0
-    private var allowed = vocabulary(rows.first())
+    // Словарь из всех строк снимка: модель может перенести детали из любой строки в описание.
+    private val allowed = vocabulary(rows.joinToString(" "))
     var tokens = 0
         private set
     val text: String get() = answer.toString().trimEnd()
 
-    private fun vocabulary(line: String): IntArray {
-        val words = line.replace(Regex("""[^\p{L}\d.,:;– -]"""), " ").take(1200)
-        val variants = listOf(words, words.lowercase(), EventValidation.sentenceCase(words), " -", "Преподаватель: ", "Кабинет ")
+    private fun vocabulary(source: String): IntArray {
+        val words = source.replace(Regex("""[^\p{L}\d.,:;– -]"""), " ").take(1600)
+        val variants = listOf(
+            words, words.lowercase(), EventValidation.sentenceCase(words),
+            " -", "Преподаватель: ", "Кабинет ", "Аудитория ", "Адрес: ",
+        )
         return variants.flatMap { tokenizer.encode(it).toList() }.distinct().toIntArray()
     }
 
@@ -30,7 +34,7 @@ internal class QwenOutput(private val tokenizer: QwenTokenizer, private val rows
         var best = stop
         var score = logits[stop]
         if (detail) score = maxOf(score, logits[QwenTokenizer.EOS], logits[QwenTokenizer.EOT])
-        val limit = if (detail) 20 else 14
+        val limit = if (detail) 28 else 16
         if (field.size < limit) {
             for (id in allowed) {
                 if (field.size >= 2 && field.last() == id && field[field.lastIndex - 1] == id) continue
@@ -55,7 +59,6 @@ internal class QwenOutput(private val tokenizer: QwenTokenizer, private val rows
         answer.append(value).append('\n')
         row++
         if (row >= rows.size) return null
-        allowed = vocabulary(rows[row])
         detail = false
         return tokenizer.encode("\n${row + 1}|")
     }

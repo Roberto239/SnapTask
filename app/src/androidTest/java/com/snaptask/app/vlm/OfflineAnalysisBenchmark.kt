@@ -53,12 +53,13 @@ class OfflineAnalysisBenchmark {
                         // The normal route can skip the decoder. Measure it explicitly as well.
                         val forced = engine.analyze(input.text, extraction, forceModel = true)
                         val done = SystemClock.elapsedRealtime()
+                        val detail = forced.events.firstOrNull()?.description.orEmpty()
                         Log.i(
                             "SnapTaskBench",
                             "run=$iteration ocrMs=${recognized - start} lines=${input.lines.size} " +
                                 "route=${normal.model ?: "heuristic"} normalMs=${parsed - start} " +
                                 "decoder=${forced.model} decoderMs=${done - parsed} " +
-                                "tokens=${forced.events.firstOrNull()?.generatedTokens}",
+                                "tokens=${forced.events.firstOrNull()?.generatedTokens} detailLen=${detail.length}",
                         )
                         assertTrue(!input.isEmpty)
                         assertTrue(input.text.contains("15:30"))
@@ -71,6 +72,7 @@ class OfflineAnalysisBenchmark {
                             assertTrue(event.title.isNotBlank())
                         }
                         assertTrue(forced.events.single().generatedTokens > 0)
+                        assertTrue("Модель должна заполнить описание/детали", detail.length >= 4)
                     }
                 }
             }

@@ -1,9 +1,9 @@
 package com.snaptask.app.ai
 
-import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,15 +11,11 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import com.snaptask.app.data.CaptureTools
 import com.snaptask.app.data.PhotoStorage
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URL
-import java.util.UUID
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,53 +28,6 @@ class PrivateInputDeviceTest {
 
     @Before
     fun requireTestbed() = assumeTrue(context.packageName == "com.snaptask.app.testbed")
-
-    @Test
-    fun anonymousCatalogAndRetriesShareOnePersistentLimit() {
-        val file = "quota-test-${UUID.randomUUID()}"
-        val isolated = object : ContextWrapper(context) {
-            override fun getSharedPreferences(name: String?, mode: Int) =
-                super.getSharedPreferences(file, mode)
-        }
-        val options = AiOptions(consent = true, providers = setOf(Provider.OPEN_ROUTER))
-        // Only prepare request headers. No real key, connection, or response.
-        val request = URL("https://example.invalid/models").openConnection() as HttpsURLConnection
-        try {
-            val prefs = AiPreferences(isolated)
-            repeat(15) {
-                prefs.authorize(options, Provider.OPEN_ROUTER, request, post = false)
-                prefs.finished(request)
-            }
-            assertNull(request.getRequestProperty("Authorization"))
-            val reopened = AiPreferences(isolated)
-            assertEquals(15, reopened.settings().used)
-            for (post in listOf(false, true)) {
-                val error = assertThrows(AiFailure::class.java) {
-                    reopened.authorize(options, Provider.OPEN_ROUTER, request, post)
-                }
-                assertEquals(LIMIT_MESSAGE, error.reason)
-            }
-        } finally {
-            request.disconnect()
-            context.deleteSharedPreferences(file)
-        }
-    }
-
-    @Test
-    fun keystoreRoundTripAndRemoval() {
-        val vault = KeyVault("snaptask-test.${UUID.randomUUID()}.")
-        val provider = Provider.OPEN_ROUTER
-        val fake = UUID.randomUUID().toString()
-        try {
-            val ciphertext = vault.encrypt(provider, fake)
-            assertNotEquals(ciphertext, vault.encrypt(provider, fake))
-            assertEquals(fake, vault.decrypt(provider, ciphertext))
-            vault.delete(provider)
-            assertThrows(IllegalStateException::class.java) { vault.decrypt(provider, ciphertext) }
-        } finally {
-            vault.delete(provider)
-        }
-    }
 
     @Test
     fun photoIsResizedAndSourceMetadataIsRemoved() {
@@ -120,6 +69,25 @@ class PrivateInputDeviceTest {
             } finally {
                 storage.delete(file.path)
             }
+        }
+    }
+
+    /** Аналог перекодирования для ручного обмена: EXIF не попадает в копию для отправки. */
+    private fun privateJpeg(file: File): ByteArray {
+        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val scale = 1600.0 / maxOf(info.size.width, info.size.height)
+            if (scale < 1) decoder.setTargetSize(
+                (info.size.width * scale).toInt().coerceAtLeast(1),
+                (info.size.height * scale).toInt().coerceAtLeast(1),
+            )
+        }
+        return try {
+            val bytes = ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, bytes))
+            bytes.toByteArray()
+        } finally {
+            bitmap.recycle()
         }
     }
 

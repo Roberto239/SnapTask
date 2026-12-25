@@ -314,11 +314,9 @@ class TaskEditorViewModel @Inject constructor(
         val path = state.value.photoPath ?: return@runAction
         val text = layout(path)
         _state.update { it.copy(progress = "Ищу события…") }
-        val result = ai.analyze(path, text, context())
+        val result = ai.analyze(text, context())
         if (state.value.photoPath != path) return@runAction
-        // A provider error in online-only mode must never turn into a local timetable.
-        if (!result.offline && result.events.isEmpty()) error(result.status)
-        val classes = if (result.offline) StudySchedule.parse(text) else emptyList()
+        val classes = StudySchedule.parse(text)
         if (classes.size >= 2 && classes.size > result.events.size) {
             val hint = if (classes.size > 10) " С фото показаны первые 10 занятий. Для остальных импортируйте файл." else ""
             presentSchedule(classes.take(10), result.status + hint)

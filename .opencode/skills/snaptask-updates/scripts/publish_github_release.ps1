@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Owner = "Roberto239"
-$Repo = "SnapTask-releases"
+$Repo = "SnapTask"
 
 if ($Delete) {
     if ($Tag -notmatch '^qa-testbed-[0-9]+$') { throw "Only temporary testbed releases can be removed" }

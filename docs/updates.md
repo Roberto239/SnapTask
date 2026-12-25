@@ -1,13 +1,13 @@
 # Самообновление, подписанный каталог и пакеты моделей
 
-В 1.5.0 встроен открытый ключ обновлений. Для перехода с 1.4.1 установите подписанный APK из [выпуска 1.5.0](https://github.com/Roberto239/SnapTask-releases/releases/tag/v1.5.0) поверх приложения. Удалять прежнюю версию не нужно. Дальнейшие выпуски доступны через **Настройки → Обновления → Проверить обновления**. Опубликованный каталог: `revision=1`, `versionCode=minSupported=17`, SHA-256 `update.json` — `7eff9264e4b54967344561038c000827242b6462d6cf9dbcacd0865a40c13f8f`, SHA-256 APK — `a51fa9bc2b9c8c61fb7dedf86681489aab728aec805eb1798cb369f71d441788`.
+В 1.5.0 встроен открытый ключ обновлений. Для перехода с 1.4.1 установите подписанный APK из [выпуска 1.5.0](https://github.com/Roberto239/SnapTask/releases/tag/v1.5.0) поверх приложения. Удалять прежнюю версию не нужно. Дальнейшие выпуски доступны через **Настройки → Обновления → Проверить обновления**. Опубликованный каталог: `revision=1`, `versionCode=minSupported=17`, SHA-256 `update.json` — `8a1901950547e6a00261426f5948124cbe14f588945a2a9784719025b5c51025`, SHA-256 APK — `6c7deb61ef8e1a6acb45c32efb0781fa7f8fb49fc17d6e4398069f01f6df6ad8`.
 
 На новой установке «Проверять раз в день» выключено. При включении `UpdateCheckJob` запрашивает только каталог по безлимитной сети (`JobScheduler`, период 24 часа, `persisted`). Время запуска выбирает Android. Пользователь сам начинает загрузку APK, при необходимости разрешает установку из SnapTask и подтверждает обновление в системном окне. Настройка «Скачивать только по Wi-Fi» по умолчанию включена и относится к файлам APK и моделей.
 
 ## Архитектура
 
-- Репозиторий выпусков: `Roberto239/SnapTask-releases` (константа `REPOSITORY` в `update/Release.kt`). Исходный репозиторий `Roberto239/SnapTask` остаётся приватным.
-- Индекс: `https://github.com/Roberto239/SnapTask-releases/releases/latest/download/update.json`.
+- Единственный репозиторий: `Roberto239/SnapTask` (публичный; константа `REPOSITORY` в `update/Release.kt`). Исходники и выпуски находятся в нём.
+- Индекс: `https://github.com/Roberto239/SnapTask/releases/latest/download/update.json`.
 - Все файлы скачиваются только с GitHub Releases этого репозитория; редиректы допускаются только на CDN GitHub (`release-assets.githubusercontent.com`, `objects.githubusercontent.com`) по пути `/github-production-release-asset/`. R2/другие зеркала в текущей реализации **не поддерживаются**.
 - APK и пакеты моделей — файлы GitHub Releases, каждый размером **меньше 2 ГиБ** (`1..2_147_483_647` байт). При публикации используем имена `<sha256>.apk` и `<sha256>.zip`. Приложение проверяет допустимый URL, расширение и хеш содержимого. Совпадение имени на сервере с хешем не требуется.
 - Ключ подписи индекса — ECDSA P-256. В APK вшивается открытый ключ `app/src/main/assets/update/public-key.der` (X.509 SubjectPublicKeyInfo, 91 байт, SHA-256 `88cb309bbbbbc21dbe3fd21cdb85593fdc2572cb90f282102607c4eec81cfee4`). Закрытый ключ хранится вне репозитория. Подпись самого APK проверяется отдельно.
@@ -37,7 +37,7 @@
   "revision": 1,
   "versionCode": 17,
   "versionName": "1.5.0",
-  "apkUrl": "https://github.com/Roberto239/SnapTask-releases/releases/download/v1.5.0/<sha256>.apk",
+  "apkUrl": "https://github.com/Roberto239/SnapTask/releases/download/v1.5.0/<sha256>.apk",
   "size": 610000000,
   "sha256": "<64 hex>",
   "changelog": "Что нового…",
@@ -67,11 +67,14 @@
 
 ## Следующий выпуск
 
-1. Увеличьте `versionCode`, `versionName` и `revision`. Сохраните оба ключа подписи: новый ключ индекса не пройдёт проверку установленной сборкой, а другой подписант APK не позволит обновить приложение поверх имеющихся данных.
-2. Соберите и проверьте release по [README](../README.md#сборка). Скопируйте APK **вне репозитория** под именем `<sha256>.apk`. Укажите точные длину, хеш и URL с новым тегом в payload.
-3. В [скриптах выпуска](../.opencode/skills/snaptask-updates/scripts/) запустите `sign_update.py --key <закрытый-ключ> --payload <payload.json> --out <update.json>`, затем `verify_update.py --key <public-key.der> --envelope <update.json> --apk <sha256.apk> --tag vX.Y.Z`. Храните закрытый ключ и его резервную копию отдельно от Git и каталога публикации.
-4. После согласования публикации запустите `publish_github_release.ps1` по [инструкции](../.opencode/skills/snaptask-updates/SKILL.md). Скрипт проверяет локальную пару, создаёт черновик в `SnapTask-releases`, сверяет размеры и SHA-256 двух файлов на GitHub, публикует выпуск как `latest`. Исходники и их теги в этот репозиторий не отправляются.
-5. Запустите `check_published_release.ps1 -Tag vX.Y.Z -Directory <каталог-пары>`. Скрипт проверит анонимный доступ, данные файлов в `latest`, конверт из `releases/latest/download/update.json`, подпись, локальный APK и последние 64 КиБ APK по `Range`. Затем выполните ручную проверку в приложении.
+Версия фиксирована: **1.5.0**, `versionCode=17`, `revision=1`. Повышать номера и `revision` не нужно. Сохраните оба ключа подписи: новый ключ индекса не пройдёт проверку установленной сборкой, а другой подписант APK не позволит обновить приложение поверх данных.
+
+1. Соберите и проверьте release по [README](../README.md#сборка). Скопируйте APK **вне репозитория** под именем `<sha256>.apk`. Укажите точные длину, хеш и URL в payload.
+2. В [скриптах выпуска](../.opencode/skills/snaptask-updates/scripts/) запустите `sign_update.py --key <закрытый-ключ> --payload <payload.json> --out <update.json>`, затем `verify_update.py --key <public-key.der> --envelope <update.json> --apk <sha256.apk> --tag v1.5.0`. Храните закрытый ключ и его резервную копию отдельно от Git.
+3. После согласования публикации запустите `publish_github_release.ps1` по [инструкции](../.opencode/skills/snaptask-updates/SKILL.md). Скрипт проверяет локальную пару, создаёт черновик в `SnapTask`, сверяет размеры и SHA-256 двух файлов на GitHub, публикует выпуск как `latest`.
+4. Запустите `check_published_release.ps1 -Tag v1.5.0 -Directory <каталог-пары>`. Скрипт проверит анонимный доступ, данные файлов в `latest`, конверт из `releases/latest/download/update.json`, подпись, локальный APK и последние 64 КиБ APK по `Range`. Затем выполните ручную проверку в приложении.
+
+> При изменении кода без повышения `versionCode` встроенный установщик не заменит APK (проверка требует `versionCode > установленного`). Такую сборку ставят вручную через `adb install -r`; `update.json` переподписывают под новый хеш APK.
 
 Для будущих проверок на `com.snaptask.app.testbed` используйте отдельный тестовый канал или изолированный кэш тестового пакета. Публикация тестового каталога в действующем `latest` может заблокировать получение рабочего APK с тем же номером сборки.
 

@@ -1,15 +1,15 @@
 ---
 name: SnapTask Updates
-description: Подписанный каталог обновлений SnapTask (ECDSA P-256), выпуск APK в Roberto239/SnapTask-releases, проверка ключа и подписи update.json, QA-сценарий обновления
+description: Подписанный каталог обновлений SnapTask (ECDSA P-256), выпуск APK в Roberto239/SnapTask, проверка ключа и подписи update.json, QA-сценарий обновления
 ---
 
 # SnapTask: самообновления и каталог выпусков
 
 ## Что уже встроено в приложение
 
-- Репозиторий выпусков: `Roberto239/SnapTask-releases` (публичный), исходники — приватный `Roberto239/SnapTask`.
-- Индекс: `https://github.com/Roberto239/SnapTask-releases/releases/latest/download/update.json`.
-- APK-ассет: `https://github.com/Roberto239/SnapTask-releases/releases/download/<tag>/<sha256>.apk`.
+- Единственный репозиторий: `Roberto239/SnapTask` (публичный), исходники и выпуски в нём. Отдельного репозитория `SnapTask-releases` больше нет.
+- Индекс: `https://github.com/Roberto239/SnapTask/releases/latest/download/update.json`.
+- APK-ассет: `https://github.com/Roberto239/SnapTask/releases/download/<tag>/<sha256>.apk`.
 - Открытый ключ: `app/src/main/assets/update/public-key.der` (X.509 SPKI DER, P-256, 91 байт). Его наличие включает `UpdateCatalog.configured()`.
 - Закрытый ключ: **только вне репозитория**, по умолчанию `%LOCALAPPDATA%\SnapTask-secrets\update-signing-private.pem`. Никогда не коммитить, не печатать, не класть в APK/логи.
 
@@ -28,7 +28,7 @@ description: Подписанный каталог обновлений SnapTask
 1. Проверь актуальные `versionCode`, `revision`, наличие исходного закрытого ключа и SHA-256 публичного DER (`88cb309bbbbbc21dbe3fd21cdb85593fdc2572cb90f282102607c4eec81cfee4`). Никогда не перегенерируй ключ взамен потерянного: установленная сборка не примет такую подпись.
 2. Собрать release (`build.bat :app:testDebugUnitTest :app:assembleRelease`), проверить APK (`apksigner verify`, `aapt2 dump badging`, размер, SHA-256).
 3. Скопируй production APK в отдельную папку вне git под именем `<sha256>.apk`. Составь payload с `apkUrl`, `size`, `sha256`, подпиши `sign_update.py`, проверь `verify_update.py --key <der> --envelope <update.json> --apk <sha256.apk> --tag vX.Y.Z`.
-4. Проверь анонимный доступ к `Roberto239/SnapTask-releases`. Приложение не передаёт GitHub-токен. При `404` сверь `full_name` и `private` через API. Скрипт останавливается на закрытом репозитории и не меняет его видимость. Только с разрешения на публикацию запусти из корня `& .\.opencode\skills\snaptask-updates\scripts\publish_github_release.ps1 -Tag vX.Y.Z -Title "SnapTask X.Y.Z" -Body $notes -Assets @($apk, $index)`. Скрипт работает с черновиком, сверяет размер и хеш двух файлов и публикует его как latest; опубликованные версии не заменяет. Проверь `releases/latest/download/update.json` по ключу и APK, проверь скачивание APK через `Range`.
+4. Проверь анонимный доступ к `Roberto239/SnapTask`. Приложение не передаёт GitHub-токен. При `404` сверь `full_name` и `private` через API. Скрипт останавливается на закрытом репозитории и не меняет его видимость. Только с разрешения на публикацию запусти из корня `& .\.opencode\skills\snaptask-updates\scripts\publish_github_release.ps1 -Tag vX.Y.Z -Title "SnapTask X.Y.Z" -Body $notes -Assets @($apk, $index)`. Скрипт работает с черновиком, сверяет размер и хеш двух файлов и публикует его как latest; опубликованные версии не заменяет. Проверь `releases/latest/download/update.json` по ключу и APK, проверь скачивание APK через `Range`.
 5. Запусти скрипт проверки из PowerShell (не через `python`): `& .\.opencode\skills\snaptask-updates\scripts\check_published_release.ps1 -Tag vX.Y.Z -Directory <папка-подписанной-пары>`. Сверяются метаданные GitHub, скачанный индекс, подпись, локальный APK и последние 64 КиБ по `Range`. На устройстве: в настройках «Обновления» ключ есть, «Проверить обновления» принимает подпись; при `versionCode` каталога == установленному — «Установлена последняя версия», переключатель «Проверять раз в день» доступен.
 6. Для будущего выпуска поднимать `versionCode`/`versionName` в `app/build.gradle.kts`, `revision` в payload; старый APK нельзя подменять при том же versionCode.
 

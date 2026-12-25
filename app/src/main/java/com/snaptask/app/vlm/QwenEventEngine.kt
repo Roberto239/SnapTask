@@ -47,6 +47,16 @@ class QwenEventEngine @Inject constructor(
     override suspend fun extractEvents(ocrText: String, context: ExtractionContext): List<EventExtraction> =
         analyze(ocrText, context, forceModel = false).events
 
+    override suspend fun describeEvents(ocrText: String, context: ExtractionContext): List<EventExtraction> =
+        try {
+            analyze(ocrText, context, forceModel = true).events
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Photo decoder unavailable (${e.javaClass.simpleName}); using layout parser")
+            extractEvents(ocrText, context)
+        }
+
     /** Для инструментальных измерений: исключает попадание в эвристику вместо запуска весов. */
     internal data class Run(val events: List<EventExtraction>, val model: String?)
 

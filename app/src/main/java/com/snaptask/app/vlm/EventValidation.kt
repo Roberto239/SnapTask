@@ -67,8 +67,10 @@ object EventValidation {
             ?: sourceTitle(evidence)
             ?: if (event.checklist.isNotEmpty()) "Список дел" else "Событие с фотографии"
         val proposed = event.description.trim()
+        // Детали могут прийти из любой строки снимка (кабинет, преподаватель, адрес),
+        // поэтому проверяем их по всему OCR, а не только по строке события.
         val detail = proposed.takeIf {
-            it.isNotBlank() && !isDump(it, evidence) && grounded(it, evidence) &&
+            it.isNotBlank() && !isDump(it, source) && grounded(it, source) &&
                 it.trimEnd('.', ' ').lowercase() != title.lowercase() &&
                 sentenceBreak.findAll(it).count() <= 1
         }

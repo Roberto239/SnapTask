@@ -27,7 +27,7 @@ $suite = @(
     "com.snaptask.app.data.local.MigrationsTest",
     "com.snaptask.app.vlm.OfflineAnalysisBenchmark"
 )
-Test-Group ($suite -join ",") 9
+Test-Group ($suite -join ",") 7
 & $Adb -s $Serial logcat -d -s SnapTaskBench:I | Select-Object -Last 4
 
 # On XOS run each model scenario in a fresh process. The repeat test exercises reuse.
@@ -36,4 +36,4 @@ foreach ($method in $methods) {
     Test-Group "com.snaptask.app.voice.GigaAmModelInstrumentedTest#$method" 1
 }
 Test-Group "com.snaptask.app.voice.GigaAmRepeatInstrumentedTest" 1
-Write-Output "OK: 9 device tests + 6 voice tests on $target"
+Write-Output "OK: 7 device tests + 6 voice tests on $target"

@@ -9,7 +9,7 @@ import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.X509EncodedKeySpec
 
-internal const val REPOSITORY = "Roberto239/SnapTask-releases"
+internal const val REPOSITORY = "Roberto239/SnapTask"
 internal const val INDEX_URL = "https://github.com/$REPOSITORY/releases/latest/download/update.json"
 internal const val PIN_PATH = "update/public-key.der"
 internal const val MAX_INDEX_BYTES = 128 * 1024
