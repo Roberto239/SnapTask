@@ -61,10 +61,10 @@ $x.SelectNodes('//node[@package="com.snaptask.app.testbed" and (@text!="" or @co
 
 ## Проверка обновлений на testbed
 
-- QA полного цикла идёт на debug-подписи: baseline собирается `build.bat -PisolatedTest -PqaVersionCode=16 :app:assembleDebug`, кандидат — обычным `-PisolatedTest :app:assembleDebug` (versionCode 17). Оба подписаны debug-ключом, поэтому `adb install -r` не требует смены подписи; при необходимости сброса testbed — `adb uninstall com.snaptask.app.testbed` (только testbed!).
+- QA полного цикла идёт на debug-подписи: обе сборки собираются `build.bat -PisolatedTest :app:assembleDebug`, различаются содержимым и SHA-256. Оба подписаны debug-ключом, поэтому `adb install -r` не требует смены подписи; при необходимости сброса testbed — `adb uninstall com.snaptask.app.testbed` (только testbed!).
 - Для установки сначала зафиксируй `appops get` для `REQUEST_INSTALL_PACKAGES`, разреши установку только тестовому пакету через экран Android, проверь системное подтверждение и верни прежний режим сразу после теста. Проверяй Wi-Fi; не меняй глобальные сетевые настройки телефона.
 - Для повторных тестов используй изолированный каталог или заранее проверенные файлы в приватном кеше testbed (см. `snaptask-updates`). Никогда не публикуй тестовый каталог в `latest` действующего канала. На production после публикации проверь «Установлена последняя версия.».
-- Перед релизом сверяй `dumpsys package com.snaptask.app | Select-String 'versionName|versionCode|lastUpdateTime'`.
+- Перед релизом сверяй `dumpsys package com.snaptask.app | Select-String 'versionName|lastUpdateTime'`.
 
 ## Что проверять в 1.5.0
 

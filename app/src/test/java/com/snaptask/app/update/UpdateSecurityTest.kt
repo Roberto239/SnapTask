@@ -20,16 +20,15 @@ import org.junit.rules.TemporaryFolder
 
 class UpdateSecurityTest {
     @get:Rule val folder = TemporaryFolder()
-    private val base = "https://github.com/$REPOSITORY/releases/download/v2.0.0/"
+    private val base = "https://github.com/$REPOSITORY/releases/download/v1.5.0/"
     private val artifact = Artifact("${base}SnapTask.apk", 12L, "a".repeat(64))
-    private val release = Release(123, 17, "2.0.0", artifact, "Тест", 16, AiConfig(), emptyList())
-    private val pack = ModelPack("qwen3-1.7b", 1, 16, 3, artifact.copy(url = "${base}qwen.zip"))
+    private val release = Release("1.5.0", artifact, "Тест", AiConfig(), emptyList())
+    private val pack = ModelPack("qwen3-1.7b", 1, 3, artifact.copy(url = "${base}qwen.zip"))
 
     @Test fun onlyPinnedSignatureOverExactBytesIsAccepted() {
-        // Ephemeral test fixtures; no signing material is persisted or exported.
         val generator = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
         val pair = generator.generateKeyPair()
-        val bytes = """{"versionCode":17}""".toByteArray()
+        val bytes = """{"versionName":"1.5.0"}""".toByteArray()
         val signature = Signature.getInstance("SHA256withECDSA").run {
             initSign(pair.private)
             update(bytes)
@@ -60,24 +59,21 @@ class UpdateSecurityTest {
         ).forEach { assertFalse(it, allowedReleaseUrl(URI(it), true)) }
     }
 
-    @Test fun versionPackageAndEntireSignerSetMustMatch() {
-        val current = ApkIdentity("com.snaptask.app", 16, "1.4.1", setOf("A", "B"))
-        val candidate = current.copy(versionCode = 17, versionName = "2.0.0")
+    @Test fun versionNameHashAndEntireSignerSetMustMatch() {
+        val current = ApkIdentity("com.snaptask.app", "1.4.1", "a".repeat(64), setOf("A", "B"))
+        val candidate = current.copy(versionName = "1.5.0")
         assertTrue(current.accepts(candidate, release))
         assertFalse(current.accepts(candidate.copy(packageName = "com.example"), release))
         assertFalse(current.accepts(candidate.copy(signers = setOf("B")), release))
-        assertFalse(current.accepts(candidate.copy(versionCode = 18), release))
-        assertFalse(candidate.accepts(candidate, release))
+        assertFalse(current.accepts(candidate.copy(sha256 = "b".repeat(64)), release))
+        assertTrue(candidate.accepts(candidate, release))
         assertFalse(current.copy(signers = emptySet()).accepts(candidate.copy(signers = emptySet()), release))
     }
 
-    @Test fun rejectsCatalogRollbackAndChangesToAlreadyPublishedApk() {
-        assertTrue(release.accepts(null, 16))
-        assertTrue(release.accepts(release, 16))
-        assertFalse(release.accepts(null, 18))
-        assertFalse(release.copy(revision = 100).accepts(release, 16))
-        assertFalse(release.copy(revision = 124, apk = artifact.copy(size = 22)).accepts(release, 16))
-        assertTrue(release.copy(revision = 124, aiConfig = AiConfig(2)).accepts(release, 16))
+    @Test fun previouslySeenCatalogsAreRejectedAsReplay() {
+        val seen = setOf("a".repeat(64))
+        assertTrue(catalogAlreadySeen("a".repeat(64), seen))
+        assertFalse(catalogAlreadySeen("b".repeat(64), seen))
     }
 
     @Test fun lengthsRangesAndIgnoredResume() {
@@ -98,11 +94,10 @@ class UpdateSecurityTest {
         assertFalse(file.matchesArtifact(match))
     }
 
-    @Test fun gateLargePackByMemoryAndInstalledVersion() {
+    @Test fun gateLargePackByMemory() {
         val heavy = pack.copy(id = "qwen3-4b")
-        assertNull(heavy.incompatible(16, 12_000_000_000))
-        assertTrue(heavy.incompatible(16, 11_999_999_999) != null)
-        assertTrue(heavy.incompatible(15, 16_000_000_000) != null)
+        assertNull(heavy.incompatible(12_000_000_000))
+        assertTrue(heavy.incompatible(11_999_999_999) != null)
         assertThrows(IllegalArgumentException::class.java) { pack.copy(id = "../other") }
     }
 
@@ -111,23 +106,23 @@ class UpdateSecurityTest {
         val store = PackStorage(root)
         val files = listOf("model.onnx", "tokens.txt", "merges.txt")
         val good = zip(files)
-        store.activate(pack, good, 16, 12_000_000_000) { }
+        store.activate(pack, good, 12_000_000_000) { }
         assertEquals("qwen3-1.7b/1", store.active())
         assertTrue(store.installed(pack))
         val next = pack.copy(version = 2)
         for (unsafe in listOf("../escape", "folder/model.onnx", "/root", "classes.dex", ".sha256", "a\\b")) {
             val bad = zip(files + unsafe)
-            assertThrows(UpdateFailure::class.java) { store.activate(next, bad, 16, 12_000_000_000) { } }
+            assertThrows(UpdateFailure::class.java) { store.activate(next, bad, 12_000_000_000) { } }
             assertEquals(pack.relativePath, store.active())
         }
         assertThrows(UpdateFailure::class.java) {
-            store.activate(next.copy(unpackedSize = 2), good, 16, 12_000_000_000) { }
+            store.activate(next.copy(unpackedSize = 2), good, 12_000_000_000) { }
         }
         assertThrows(UpdateFailure::class.java) {
-            store.activate(next, zip(files.drop(1)), 16, 12_000_000_000) { }
+            store.activate(next, zip(files.drop(1)), 12_000_000_000) { }
         }
         assertThrows(InterruptedException::class.java) {
-            store.activate(next, good, 16, 12_000_000_000) { throw InterruptedException() }
+            store.activate(next, good, 12_000_000_000) { throw InterruptedException() }
         }
         assertFalse(File(root, ".staging").exists())
         assertFalse(File(root, "escape").exists())

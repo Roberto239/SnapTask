@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.snaptask.app.BuildConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -30,6 +29,7 @@ internal data class UpdateState(
     val wifiOnly: Boolean = true,
     val ramBytes: Long = 0,
     val active: String? = null,
+    val installedSha: String = "",
     val installed: Set<String> = emptySet(),
     val saved: Map<String, Long> = emptyMap(),
     val step: String? = null,
@@ -68,11 +68,12 @@ internal class UpdateViewModel @Inject constructor(
             } else {
                 memory.totalMem
             }
-            state.update { it.copy(configured = catalog.configured(), ramBytes = ram) }
+            val installedSha = runCatching { installer.installedSha256() }.getOrDefault("")
+            state.update { it.copy(configured = catalog.configured(), ramBytes = ram, installedSha = installedSha) }
             installer.restore()
             packs.cleanup()
             downloads.cleanup(release.value)
-            release.value?.takeIf { it.versionCode == BuildConfig.VERSION_CODE }?.let {
+            release.value?.takeIf { it.apk.sha256 == installedSha }?.let {
                 downloads.file(it.apk).delete()
             }
         }
@@ -81,7 +82,7 @@ internal class UpdateViewModel @Inject constructor(
     fun checkNow() = run("Проверка подписи выпуска") {
         val next = catalog.checkNow()
         downloads.cleanup(next)
-        if (next.versionCode == BuildConfig.VERSION_CODE) notice("Установлена последняя версия.")
+        if (next.apk.sha256 == state.value.installedSha) notice("Установлена последняя версия.")
     }
 
     fun daily(enabled: Boolean) = run("Сохранение настроек") { catalog.setDaily(enabled) }
@@ -90,7 +91,10 @@ internal class UpdateViewModel @Inject constructor(
     }
 
     fun install(next: Release) = run("Подготовка APK", next.apk) {
-        if (next != release.value || next.versionCode <= BuildConfig.VERSION_CODE) {
+        if (next.apk.sha256 == state.value.installedSha) {
+            throw UpdateFailure("Установлена последняя версия.")
+        }
+        if (next != release.value) {
             throw UpdateFailure("Выпуск изменился. Проверьте обновления снова.")
         }
         val apk = obtain(next.apk, next.apk.size)
@@ -119,7 +123,7 @@ internal class UpdateViewModel @Inject constructor(
 
     fun pack(pack: ModelPack) = run("Подготовка модели", pack.archive) {
         val ram = state.value.ramBytes
-        pack.incompatible(BuildConfig.VERSION_CODE, ram)?.let { throw UpdateFailure(it) }
+        pack.incompatible(ram)?.let { throw UpdateFailure(it) }
         if (release.value?.packs?.contains(pack) != true) throw UpdateFailure("Проверьте список моделей снова.")
         val archive = if (packs.installed(pack)) downloads.file(pack.archive)
             else obtain(pack.archive, pack.unpackedSize)
@@ -127,7 +131,7 @@ internal class UpdateViewModel @Inject constructor(
         val job = currentCoroutineContext()
         if (release.value?.packs?.contains(pack) != true) throw UpdateFailure("Список моделей изменился.")
         try {
-            packs.activate(pack, archive, BuildConfig.VERSION_CODE, ram) { job.ensureActive() }
+            packs.activate(pack, archive, ram) { job.ensureActive() }
         } catch (_: ZipException) {
             archive.delete()
             throw UpdateFailure("Повреждённый архив модели удалён.")

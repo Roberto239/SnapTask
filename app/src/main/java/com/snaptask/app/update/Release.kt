@@ -29,13 +29,12 @@ internal data class Artifact(val url: String, val size: Long, val sha256: String
 internal data class ModelPack(
     val id: String,
     val version: Int,
-    val minAppVersion: Int,
     val unpackedSize: Long,
     val archive: Artifact,
 ) {
     init {
         require(id in setOf("qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"))
-        require(version > 0 && minAppVersion > 0 && unpackedSize in 1..MAX_UNPACKED)
+        require(version > 0 && unpackedSize in 1..MAX_UNPACKED)
         require(archive.url.endsWith(".zip"))
     }
 
@@ -46,41 +45,28 @@ internal data class ModelPack(
         else -> 4
     }
 
-    fun incompatible(appVersion: Int, ramBytes: Long): String? = when {
-        appVersion < minAppVersion -> "Сначала обновите приложение до сборки $minAppVersion."
-        ramBytes < ramGb * 1_000_000_000L -> "Нужно не менее $ramGb ГБ оперативной памяти."
-        else -> null
-    }
+    fun incompatible(ramBytes: Long): String? =
+        if (ramBytes < ramGb * 1_000_000_000L) "Нужно не менее $ramGb ГБ оперативной памяти." else null
 }
 
+/** Версия приложения задаётся только названием; целочисленный код в ОС не используется. */
 internal data class Release(
-    val revision: Long,
-    val versionCode: Int,
     val versionName: String,
     val apk: Artifact,
     val changelog: String,
-    val minSupported: Int,
     val aiConfig: AiConfig,
     val packs: List<ModelPack>,
 ) {
     init {
-        require(revision > 0 && versionCode > 0 && minSupported in 1..versionCode)
         require(Regex("[a-zA-Z0-9][a-zA-Z0-9._+-]{0,63}").matches(versionName))
         require(apk.url.endsWith(".apk") && changelog.length in 1..6000 && changelog.isNotBlank())
         require(packs.size <= 3 && packs.distinctBy { it.id }.size == packs.size)
     }
 
-    fun accepts(previous: Release?, installed: Int): Boolean {
-        if (versionCode < installed) return false
-        if (previous == null || this == previous) return true
-        if (revision <= previous.revision || versionCode < previous.versionCode) return false
-        if (versionCode == previous.versionCode && apk != previous.apk) return false
-        return packs.all { pack ->
-            val old = previous.packs.find { it.id == pack.id }
-            old == null || pack.version > old.version || pack == old
-        }
-    }
 }
+
+/** Защита от повтора уже принятого каталога без числовых кодов версии. */
+internal fun catalogAlreadySeen(digest: String, seen: Set<String>): Boolean = digest in seen
 
 private val githubAsset = Regex(
     """/$REPOSITORY/releases/download/[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,159}""",

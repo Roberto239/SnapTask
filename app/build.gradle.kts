@@ -19,6 +19,7 @@ android {
         applicationId = "com.snaptask.app"
         minSdk = 29
         targetSdk = 36
+        // Неизменяемое требование платформы Android; в приложении, каталоге и UI не используется.
         versionCode = 17
         versionName = "1.5.0"
 
@@ -87,17 +88,6 @@ android {
                 "lib/x86/**",
                 "lib/x86_64/**",
             )
-        }
-    }
-}
-
-// Never apply the OTA test baseline to the production package, even in a mixed build.
-if (isolatedTest) {
-    providers.gradleProperty("qaVersionCode").orNull?.let { value ->
-        val code = value.toInt()
-        require(code > 0) { "qaVersionCode must be positive" }
-        androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
-            variant.outputs.forEach { it.versionCode.set(code) }
         }
     }
 }

@@ -3,7 +3,6 @@ package com.snaptask.app.vlm
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
-import com.snaptask.app.BuildConfig
 import com.snaptask.app.update.MAX_INDEX_BYTES
 import com.snaptask.app.update.PIN_PATH
 import com.snaptask.app.update.SignedIndex
@@ -58,12 +57,11 @@ internal object QwenPacks {
         if (!index.isFile || index.length() !in 2..MAX_INDEX_BYTES) return null
         val pin = context.assets.open(PIN_PATH).use { it.readBytes() }
         val catalog = SignedIndex.read(index.readBytes(), pin)
-        if (BuildConfig.VERSION_CODE < catalog.minSupported) return null
         val pack = catalog.packs.singleOrNull { it.relativePath == candidate.relative } ?: return null
         val memory = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
         val ram = if (Build.VERSION.SDK_INT >= 34 && memory.advertisedMem > 0) memory.advertisedMem else memory.totalMem
-        if (pack.incompatible(BuildConfig.VERSION_CODE, ram) != null) return null
+        if (pack.incompatible(ram) != null) return null
         val size = candidate.dir.listFiles()?.filter { it.name != ".sha256" }?.sumOf { it.length() }
         if (pack.archive.sha256 != candidate.sha256 || size != pack.unpackedSize) return null
         return candidate

@@ -17,7 +17,7 @@ class SignedIndexDeviceTest {
         initialize(ECGenParameterSpec("secp256r1"))
     }.generateKeyPair()
     private val payload = """
-        {"revision":1,"versionCode":17,"versionName":"1.5.0","minSupported":17,
+        {"versionName":"1.5.0",
          "apkUrl":"https://github.com/$REPOSITORY/releases/download/v1.5.0/fixture.apk",
          "size":609719375,"sha256":"${"a".repeat(64)}","changelog":"Тест",
          "aiConfig":{"promptVersion":1,"models":["openrouter/free"]},"packs":[]}
@@ -37,12 +37,10 @@ class SignedIndexDeviceTest {
     private fun read(envelope: String) = SignedIndex.read(envelope.toByteArray(), pair.public.encoded)
 
     @Test
-    fun parsesRevisionAndSizeAsIntegers() {
+    fun parsesVersionNameAndLongSize() {
         val release = read(signed(payload))
-        assertEquals(1L, release.revision)
+        assertEquals("1.5.0", release.versionName)
         assertEquals(609719375L, release.apk.size)
-        assertEquals(17, release.versionCode)
-        assertEquals(3_000_000_000L, read(signed(payload.replace("\"revision\":1", "\"revision\":3000000000"))).revision)
     }
 
     @Test
@@ -52,10 +50,9 @@ class SignedIndexDeviceTest {
             "$envelope{}",
             envelope.replaceFirst("{", """{"extra":1,"""),
             envelope.replaceFirst("payload", "wrong"),
-            signed(payload.replaceFirst("{", """{"revision":2,""")),
+            signed(payload.replaceFirst("{", """{"versionCode":17,""")),
+            signed(payload.replaceFirst("{", """{"revision":1,""")),
             signed(payload.replaceFirst("{", """{"extra":true,""")),
-            signed(payload.replace("\"revision\":1", "\"revision\":\"1\"")),
-            signed(payload.replace("\"revision\":1", "\"revision\":0")),
             signed(payload.replace("openrouter/free", "provider/paid")),
         )) {
             assertThrows(UpdateFailure::class.java) { read(invalid) }

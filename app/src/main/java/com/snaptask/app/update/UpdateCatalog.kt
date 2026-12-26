@@ -7,12 +7,12 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.util.AtomicFile
-import com.snaptask.app.BuildConfig
 import com.snaptask.app.ai.AiConfig
 import com.snaptask.app.di.ApplicationScope
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -41,20 +41,24 @@ internal class UpdateCatalog @Inject constructor(@ApplicationContext private val
     }
     private val checkLock = Mutex()
     private var loaded = false
+    private var cachedDigest = ""
 
     @Synchronized
     fun cached(): Release? {
         if (!loaded) {
             loaded = true
             val key = pin ?: return null
-            release.value = runCatching { SignedIndex.read(index.readFully(), key) }
-                .getOrNull()?.takeIf { it.versionCode >= BuildConfig.VERSION_CODE }
+            val bytes = runCatching { index.readFully() }.getOrNull()
+            if (bytes != null) {
+                cachedDigest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                release.value = runCatching { SignedIndex.read(bytes, key) }.getOrNull()
+            }
         }
         return release.value
     }
 
-    fun aiConfig(): AiConfig = cached()
-        ?.takeIf { BuildConfig.VERSION_CODE >= it.minSupported }?.aiConfig ?: AiConfig()
+    fun aiConfig(): AiConfig = cached()?.aiConfig ?: AiConfig()
 
     fun configured() = pin != null
 
@@ -66,7 +70,10 @@ internal class UpdateCatalog @Inject constructor(@ApplicationContext private val
                 val bytes = fetchIndex()
                 currentCoroutineContext().ensureActive()
                 val next = SignedIndex.read(bytes, key)
-                if (!next.accepts(cached(), BuildConfig.VERSION_CODE)) {
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                val seen = prefs.getStringSet("seen-catalog", emptySet()).orEmpty()
+                if (catalogAlreadySeen(digest, seen) && digest != cachedDigest) {
                     throw UpdateFailure("Устаревший или противоречивый выпуск отклонён.")
                 }
                 val output = index.startWrite()
@@ -78,6 +85,8 @@ internal class UpdateCatalog @Inject constructor(@ApplicationContext private val
                     throw e
                 }
                 release.value = next
+                cachedDigest = digest
+                prefs.edit().putStringSet("seen-catalog", seen + digest).apply()
                 next
             } finally {
                 checking.value = false

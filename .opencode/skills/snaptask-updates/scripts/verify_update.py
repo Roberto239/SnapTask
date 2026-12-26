@@ -41,7 +41,7 @@ def main() -> None:
         raise SystemExit("Invalid signature") from exc
 
     manifest = json.loads(payload)
-    print(f"signature OK; versionName={manifest['versionName']} versionCode={manifest['versionCode']} revision={manifest['revision']}")
+    print(f"signature OK; versionName={manifest['versionName']}")
     print(f"apkUrl={manifest['apkUrl']}")
     print(f"size={manifest['size']} sha256={manifest['sha256']}")
     if not re.fullmatch(r"[0-9a-f]{64}", manifest["sha256"]):

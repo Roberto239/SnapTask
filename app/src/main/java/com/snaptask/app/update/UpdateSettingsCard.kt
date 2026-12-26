@@ -53,17 +53,14 @@ fun UpdateSettingsCard() {
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Обновления", style = MaterialTheme.typography.titleMedium)
-            Detail("SnapTask ${BuildConfig.VERSION_NAME} · сборка ${BuildConfig.VERSION_CODE}")
+            Detail("SnapTask ${BuildConfig.VERSION_NAME}")
             val next = release
-            if (next != null && next.versionCode > BuildConfig.VERSION_CODE) {
+            if (next != null && next.apk.sha256 != state.installedSha) {
                 Text(
                     "Доступна версия ${next.versionName} · ${size(next.apk.size)}",
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleSmall,
                 )
-                if (BuildConfig.VERSION_CODE < next.minSupported) {
-                    Text("Текущая версия больше не поддерживается.", color = MaterialTheme.colorScheme.error)
-                }
                 Text(next.changelog, style = MaterialTheme.typography.bodyMedium)
                 Detail("Перед установкой будет создана резервная копия. Установку нужно подтвердить в Android.")
                 DownloadButton(
@@ -89,7 +86,7 @@ fun UpdateSettingsCard() {
                 }
                 next?.packs?.forEach { pack ->
                     Text("${pack.id} · v${pack.version} · ${size(pack.archive.size)}")
-                    val blocked = pack.incompatible(BuildConfig.VERSION_CODE, state.ramBytes)
+                    val blocked = pack.incompatible(state.ramBytes)
                     when {
                         pack.relativePath == state.active -> Detail("Активна")
                         blocked != null -> Detail(blocked)

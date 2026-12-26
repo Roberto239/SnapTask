@@ -15,9 +15,7 @@ description: Сборка и тесты Android-проекта SnapTask чере
   `cmd /c "build.bat -PisolatedTest :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --console=plain"`
 - Release (R8 + lintVital + юнит-тесты; запускай в фоне, дождись уведомления о завершении):
   `cmd /c "build.bat :app:testDebugUnitTest :app:assembleRelease --console=plain"`
-- QA-сборка testbed с пониженным versionCode для проверки обновления (debug, подпись debug, `qaVersionCode` действует только вместе с `-PisolatedTest`):
-  `cmd /c "build.bat -PisolatedTest -PqaVersionCode=16 :app:assembleDebug --console=plain"`
-- Обычная debug testbed-сборка после этого даёт текущий versionCode из Gradle. Для следующей версии подставь в `qaVersionCode` предыдущий код.
+- Debug testbed собирается той же командой без числовых кодов версии: `cmd /c "build.bat -PisolatedTest :app:assembleDebug --console=plain"`.
 - Только инструментальные тесты для уже установленного testbed той же версии: `cmd /c "build.bat -PisolatedTest :app:assembleDebugAndroidTest --console=plain"`. Запуск — в `snaptask-device-qa`.
 
 ## Результаты

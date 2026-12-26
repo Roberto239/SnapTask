@@ -27,24 +27,37 @@ private const val SESSION = "session"
 
 internal data class ApkIdentity(
     val packageName: String,
-    val versionCode: Long,
     val versionName: String?,
+    val sha256: String,
     val signers: Set<String>,
 ) {
     fun accepts(candidate: ApkIdentity, release: Release): Boolean =
         candidate.packageName == packageName &&
-            candidate.versionCode > versionCode && candidate.versionCode == release.versionCode.toLong() &&
             candidate.versionName == release.versionName &&
+            candidate.sha256 == release.apk.sha256 &&
             signers.isNotEmpty() && candidate.signers == signers
 }
 
-private fun PackageInfo.identity() = ApkIdentity(
+private fun PackageInfo.identity(apk: File? = null) = ApkIdentity(
     packageName,
-    longVersionCode,
     versionName,
+    apk?.sha256().orEmpty(),
     // Compare the entire set of current APK signing certificates, not rotation history.
     signingInfo?.apkContentsSigners.orEmpty().map { Base64.getEncoder().encodeToString(it.toByteArray()) }.toSet(),
 )
+
+private fun File.sha256(): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    inputStream().use { input ->
+        val buffer = ByteArray(128 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
 
 @Singleton
 internal class ApkInstaller @Inject constructor(
@@ -75,14 +88,21 @@ internal class ApkInstaller @Inject constructor(
 
     fun canInstall() = manager.canRequestPackageInstalls()
 
+    fun installedSha256(): String {
+        val info = manager.getPackageInfo(context.packageName, 0)
+        return File(checkNotNull(info.applicationInfo?.sourceDir)).sha256()
+    }
+
     @Suppress("DEPRECATION")
     fun validate(apk: File, release: Release) {
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
-        val installed = manager.getPackageInfo(context.packageName, flags).identity()
-        val candidate = manager.getPackageArchiveInfo(apk.absolutePath, flags)?.identity()
+        val installed = manager.getPackageInfo(context.packageName, flags).identity(
+            File(checkNotNull(manager.getPackageInfo(context.packageName, 0).applicationInfo?.sourceDir)),
+        )
+        val candidate = manager.getPackageArchiveInfo(apk.absolutePath, flags)?.identity(apk)
         if (candidate == null || !installed.accepts(candidate, release)) {
             apk.delete()
-            throw UpdateFailure("Пакет, версия или подпись APK не совпадают. Установка отменена.")
+            throw UpdateFailure("Пакет, название версии, хеш или подпись APK не совпадают. Установка отменена.")
         }
     }
 

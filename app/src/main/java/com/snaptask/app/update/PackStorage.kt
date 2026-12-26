@@ -36,11 +36,10 @@ internal class PackStorage(private val root: File) {
     fun activate(
         pack: ModelPack,
         archive: File,
-        appVersion: Int,
         ramBytes: Long,
         checkCancelled: () -> Unit,
     ) {
-        pack.incompatible(appVersion, ramBytes)?.let { throw UpdateFailure(it) }
+        pack.incompatible(ramBytes)?.let { throw UpdateFailure(it) }
         val destination = File(root, pack.relativePath)
         val parent = checkNotNull(destination.parentFile)
         if (parent.listFiles().orEmpty().any { it.isDirectory && (it.name.toIntOrNull() ?: 0) > pack.version }) {
