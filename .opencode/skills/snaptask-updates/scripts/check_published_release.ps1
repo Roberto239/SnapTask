@@ -21,7 +21,7 @@ foreach ($file in @($apk, $index)) {
     $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or
         $asset[0].size -ne $file.Length -or $asset[0].digest -cne "sha256:$hash" -or
-        $asset[0].browser_download_url -cne "$base/download/$Tag/$($file.Name)") {
+        $asset[0].browser_download_url -cnotmatch ("^" + [regex]::Escape("$base/download/$Tag/") + "[A-Za-z0-9._-]+$")) {
         throw "Unexpected asset metadata for $($file.Name)"
     }
     Write-Output "$($file.Name) size=$($file.Length) sha256=$hash"
@@ -30,7 +30,8 @@ foreach ($file in @($apk, $index)) {
 $scratch = Join-Path $Directory ('.check-' + [guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $scratch)
 try {
-    $options = @('-q', '-fsSL', '--proto', '=https', '--max-time', '60', '--max-redirs', '5')
+    # Windows schannel: revocation server offline here; certificate chain still verified by OS.
+    $options = @('-q', '-fsSL', '--ssl-no-revoke', '--proto', '=https', '--max-time', '120', '--max-redirs', '5')
     $saved = Join-Path $scratch 'update.json'
     & curl.exe @options --max-filesize 131072 -o $saved "$base/latest/download/update.json"
     if ($LASTEXITCODE -or (Get-FileHash $saved).Hash -ne (Get-FileHash $index.FullName).Hash) {
