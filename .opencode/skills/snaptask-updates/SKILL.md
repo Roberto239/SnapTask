@@ -7,7 +7,7 @@ description: Подписанный каталог обновлений SnapTask
 
 ## Что уже встроено в приложение
 
-- Единственный репозиторий: `Roberto239/SnapTask` (публичный), исходники и выпуски в нём. Отдельного репозитория `SnapTask-releases` больше нет.
+- Рабочий репозиторий: `Roberto239/SnapTask` (публичный), исходники и выпуски в нём.
 - Индекс: `https://github.com/Roberto239/SnapTask/releases/latest/download/update.json`.
 - APK-ассет: `https://github.com/Roberto239/SnapTask/releases/download/<tag>/<sha256>.apk`.
 - Открытый ключ: `app/src/main/assets/update/public-key.der` (X.509 SPKI DER, P-256, 91 байт). Его наличие включает `UpdateCatalog.configured()`.
@@ -15,7 +15,7 @@ description: Подписанный каталог обновлений SnapTask
 
 ## Формат update.json
 
-Конверт: `{"payload":"<base64 payload.json>","signature":"<base64 SHA256withECDSA DER>"}`; подписываются ровно байты `payload` (JSON до base64), не base64-строка. Поля payload строго: `revision`, `versionCode`, `versionName`, `apkUrl`, `size`, `sha256`, `changelog`, `minSupported`, `aiConfig` (`promptVersion`, `models`), `packs` (до 3). Лишние поля запрещены. `sha256` — нижний регистр, 64 hex; `apkUrl` заканчивается на `.apk`; `versionCode >= установленного`; `minSupported <= versionCode`; при следующем выпуске `revision` и `versionCode` растут.
+Конверт: `{"payload":"<base64 payload.json>","signature":"<base64 SHA256withECDSA DER>"}`; подписываются ровно байты `payload` (JSON до base64), не base64-строка. Поля payload строго: `revision`, `versionCode`, `versionName`, `apkUrl`, `size`, `sha256`, `changelog`, `minSupported`, `aiConfig` (`promptVersion`, `models`, совместимость формата), `packs` (до 3). Лишние поля запрещены. `sha256` — нижний регистр, 64 hex; `apkUrl` заканчивается на `.apk`; `versionCode >= установленного`; `minSupported <= versionCode`. Каталог с тем же `versionCode` не может заменить уже принятый APK другим.
 
 ## Инструменты
 
@@ -30,7 +30,7 @@ description: Подписанный каталог обновлений SnapTask
 3. Скопируй production APK в отдельную папку вне git под именем `<sha256>.apk`. Составь payload с `apkUrl`, `size`, `sha256`, подпиши `sign_update.py`, проверь `verify_update.py --key <der> --envelope <update.json> --apk <sha256.apk> --tag vX.Y.Z`.
 4. Проверь анонимный доступ к `Roberto239/SnapTask`. Приложение не передаёт GitHub-токен. При `404` сверь `full_name` и `private` через API. Скрипт останавливается на закрытом репозитории и не меняет его видимость. Только с разрешения на публикацию запусти из корня `& .\.opencode\skills\snaptask-updates\scripts\publish_github_release.ps1 -Tag vX.Y.Z -Title "SnapTask X.Y.Z" -Body $notes -Assets @($apk, $index)`. Скрипт работает с черновиком, сверяет размер и хеш двух файлов и публикует его как latest; опубликованные версии не заменяет. Проверь `releases/latest/download/update.json` по ключу и APK, проверь скачивание APK через `Range`.
 5. Запусти скрипт проверки из PowerShell (не через `python`): `& .\.opencode\skills\snaptask-updates\scripts\check_published_release.ps1 -Tag vX.Y.Z -Directory <папка-подписанной-пары>`. Сверяются метаданные GitHub, скачанный индекс, подпись, локальный APK и последние 64 КиБ по `Range`. На устройстве: в настройках «Обновления» ключ есть, «Проверить обновления» принимает подпись; при `versionCode` каталога == установленному — «Установлена последняя версия», переключатель «Проверять раз в день» доступен.
-6. Для будущего выпуска поднимать `versionCode`/`versionName` в `app/build.gradle.kts`, `revision` в payload; старый APK нельзя подменять при том же versionCode.
+6. Версия текущего выпуска — `1.5.0`. После завершения работ создавай локальный коммит. Не повышай `versionCode` и `revision` без отдельного согласования. При неизменном `versionCode` установка новой сборки — вручную поверх приложения с той же подписью; встроенный установщик её не предложит.
 
 ## QA полного цикла на testbed (debug-подпись, без R8)
 
