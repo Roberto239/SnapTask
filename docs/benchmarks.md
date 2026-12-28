@@ -8,7 +8,7 @@
 
 - APK `com.snaptask.app` 1.5.0: **609 668 327 байт (581,44 МиБ)**,
   меньше целевых 2 ГиБ. SHA-256:
-  `e049c6d93928d9e3584990bd436f2292f91ff7c7194ad56f96597a4a1e490a8e`.
+  `9b921b44d8334076176524697b789188a6f3df9627b355129b6afcd7ecc223ff`.
 - Сборка с R8 и `lintVitalRelease`. `apksigner` подтвердил v2, один
   подписант, RSA 4096. В APK есть `assets/dexopt/baseline.prof` и
   `baseline.profm`, 12 WebP и открытый ключ обновлений.

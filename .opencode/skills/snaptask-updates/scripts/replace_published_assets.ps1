@@ -17,11 +17,22 @@ $scriptText = Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot 'publish_
 $files = @(Get-ChildItem -LiteralPath $Directory -File)
 $apk = @($files | Where-Object { $_.Name -cmatch '^[0-9a-f]{64}\.apk$' })
 $index = @($files | Where-Object { $_.Name -ceq 'update.json' })
-if ($files.Count -ne 2 -or $apk.Count -ne 1 -or $index.Count -ne 1) {
-    throw 'Expected exactly one <sha256>.apk and one update.json'
+$packs = @($files | Where-Object { $_.Name -cmatch '^[0-9a-f]{64}\.zip$' })
+if ($apk.Count -ne 1 -or $index.Count -ne 1 -or $files.Count -ne 2 + $packs.Count) {
+    throw 'Expected one <sha256>.apk, one update.json and optional <sha256>.zip pack files'
 }
 $apk = $apk[0]
 $index = $index[0]
+$envelope = Get-Content -Raw -Encoding utf8 $index.FullName | ConvertFrom-Json
+$manifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($envelope.payload)) | ConvertFrom-Json
+$declaredPacks = @($manifest.packs | ForEach-Object { "$($_.sha256).zip" })
+if ($declaredPacks.Count -ne $packs.Count -or @($packs | Where-Object { $_.Name -cnotin $declaredPacks }).Count -ne 0) {
+    throw 'Staging directory must contain every pack declared in update.json'
+}
+foreach ($file in $packs) {
+    $expected = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($file.Name -cne "$expected.zip") { throw "Pack name does not match its SHA-256: $($file.Name)" }
+}
 $pin = Join-Path $PSScriptRoot '..\..\..\..\app\src\main\assets\update\public-key.der'
 & python "$PSScriptRoot\verify_update.py" --key $pin --envelope $index.FullName --apk $apk.FullName --tag $Tag
 if ($LASTEXITCODE -ne 0) { throw 'Local verification failed' }
@@ -35,8 +46,8 @@ $headers = @{
     Accept                 = 'application/vnd.github+json'
 }
 $release = Invoke-RestMethod -Uri "$api/releases/tags/$Tag" -Headers $headers
-if ($release.draft -or $release.assets.Count -ne 2) {
-    throw 'Expected a published release with exactly two assets'
+if ($release.draft -or $release.assets.Count -lt 2) {
+    throw 'Expected a published release with at least two assets'
 }
 $cfgText = 'header = "Authorization: Bearer ' + $token + '"'
 foreach ($old in $release.assets) {

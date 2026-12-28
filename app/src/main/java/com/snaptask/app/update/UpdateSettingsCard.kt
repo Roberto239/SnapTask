@@ -71,6 +71,10 @@ fun UpdateSettingsCard() {
             SnapOutlinedButton(onClick = vm::checkNow, enabled = ready) {
                 Text(if (checking) "Проверка…" else "Проверить обновления")
             }
+            if (state.step != null) Progress(state, vm::stop)
+            state.notice?.let { Detail(it) }
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            message?.let { Detail(it) }
             if (!state.loading && !state.configured) {
                 Detail("В этой сборке нет открытого ключа. Проверка и загрузка обновлений недоступны.")
             }
@@ -103,10 +107,6 @@ fun UpdateSettingsCard() {
                     }
                 }
             }
-            if (state.step != null) Progress(state, vm::stop)
-            state.notice?.let { Detail(it) }
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            message?.let { Detail(it) }
             if (pending) {
                 TextButton(onClick = vm::abortInstall) { Text("Отменить установку") }
             }

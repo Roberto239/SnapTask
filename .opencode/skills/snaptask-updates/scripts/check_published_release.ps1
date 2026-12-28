@@ -16,7 +16,15 @@ $apk = @(Get-ChildItem -LiteralPath $Directory -File | Where-Object { $_.Name -c
 if ($apk.Count -ne 1) { throw 'Expected a single production APK in the staging directory' }
 $apk = $apk[0]
 $index = Get-Item -LiteralPath (Join-Path $Directory 'update.json')
-foreach ($file in @($apk, $index)) {
+$envelope = Get-Content -Raw -Encoding utf8 $index.FullName | ConvertFrom-Json
+$manifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($envelope.payload)) | ConvertFrom-Json
+$files = @($apk, $index)
+foreach ($pack in $manifest.packs) {
+    $packFile = @(Get-ChildItem -LiteralPath $Directory -File | Where-Object { $_.Name -ceq "$($pack.sha256).zip" })
+    if ($packFile.Count -ne 1) { throw "Missing staged pack $($pack.sha256).zip" }
+    $files += $packFile[0]
+}
+foreach ($file in $files) {
     $asset = @($latest.assets | Where-Object { $_.name -ceq $file.Name })
     $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or
