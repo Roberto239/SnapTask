@@ -27,3 +27,4 @@ benchmark/build
 *.private
 *.gguf
 
+__pycache__/
