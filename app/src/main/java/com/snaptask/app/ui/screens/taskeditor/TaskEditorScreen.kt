@@ -86,7 +86,7 @@ import com.snaptask.app.ui.util.formatDateTime
 import com.snaptask.app.ui.util.formatDateWithYear
 import java.time.LocalDate
 
-private enum class Popup { PHOTO, VIEW, CODE, SHARE, SENT, MANUAL, PASTE, DELETE, TIMETABLE, DATE, START, END, UNTIL, LEAD }
+private enum class Popup { PHOTO, VIEW, CODE, SHARE, SENT, DELETE, TIMETABLE, DATE, START, END, UNTIL, LEAD }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,8 +173,6 @@ fun TaskEditorScreen(onClose: () -> Unit, viewModel: TaskEditorViewModel = hiltV
                             menu = false
                             viewModel.editPhotoText()
                         })
-                        DropdownMenuItem(text = { Text("Отправить в ChatGPT") }, onClick = { open(Popup.MANUAL) })
-                        DropdownMenuItem(text = { Text("Вставить ответ") }, onClick = { open(Popup.PASTE) })
                     }
                     if (!state.isNew) {
                         DropdownMenuItem(text = { Text("Удалить", color = MaterialTheme.colorScheme.error) }, onClick = { open(Popup.DELETE) })
@@ -335,15 +333,13 @@ fun TaskEditorScreen(onClose: () -> Unit, viewModel: TaskEditorViewModel = hiltV
         Popup.START -> EditorTimeDialog(state.dueTime, close) { it?.let(viewModel::setDueTime) }
         Popup.END -> EditorTimeDialog(state.endTime ?: state.dueTime.plusHours(1), close, true, viewModel::setEndTime)
         Popup.VIEW -> state.photoPath?.let { PhotoViewerDialog(path = it, onDismiss = close) }
-        Popup.SHARE, Popup.MANUAL -> {
-            val manual = popup == Popup.MANUAL
+        Popup.SHARE -> {
             var includePhoto by remember { mutableStateOf(false) }
             AlertDialog(onDismissRequest = close,
-                title = { Text(if (manual) "Отправить в ChatGPT" else "Напомнить другому") },
+                title = { Text("Напомнить другому") },
                 text = {
                     Column {
-                        Text(if (manual) "Во внешнее приложение уйдут запрос и текст с фото. Затем выберите «Вставить ответ» в меню задачи."
-                        else "Проверьте название, срок, описание и чек-лист. Выберите получателя в следующем окне.")
+                        Text("Проверьте название, срок, описание и чек-лист. Выберите получателя в следующем окне.")
                         if (state.photoPath != null) Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = includePhoto, onCheckedChange = { includePhoto = it })
                             Text("Приложить фото без метаданных")
@@ -352,23 +348,22 @@ fun TaskEditorScreen(onClose: () -> Unit, viewModel: TaskEditorViewModel = hiltV
                 },
                 confirmButton = { TextButton(onClick = {
                     close()
-                    if (manual) viewModel.sendToChatGpt(includePhoto) else viewModel.share(includePhoto)
+                    viewModel.share(includePhoto)
                 }) { Text("Продолжить") } },
                 dismissButton = { TextButton(onClick = close) { Text("Отмена") } },
             )
         }
-        Popup.PASTE, Popup.LEAD -> {
-            val lead = popup == Popup.LEAD
-            var value by remember { mutableStateOf(if (lead) "7" else "") }
+        Popup.LEAD -> {
+            var value by remember { mutableStateOf("7") }
             AlertDialog(onDismissRequest = close,
-                title = { Text(if (lead) "Напомнить заранее" else "Вставить ответ") },
-                text = { OutlinedTextField(value, onValueChange = { value = it.take(if (lead) 2 else 64_000) },
-                    label = { Text(if (lead) "За сколько дней (1–30)" else "JSON из ChatGPT") }, maxLines = 8,
+                title = { Text("Напомнить заранее") },
+                text = { OutlinedTextField(value, onValueChange = { value = it.take(2) },
+                    label = { Text("За сколько дней (1–30)") }, maxLines = 8,
                     colors = snapFieldColors()) },
                 confirmButton = { TextButton(
-                    enabled = if (lead) (value.toIntOrNull() ?: 0) in 1..30 else value.isNotBlank(),
-                    onClick = { close(); if (lead) viewModel.setEarlyDays(value.toInt()) else viewModel.pasteManual(value) },
-                ) { Text(if (lead) "Добавить" else "Проверить") } },
+                    enabled = (value.toIntOrNull() ?: 0) in 1..30,
+                    onClick = { close(); viewModel.setEarlyDays(value.toInt()) },
+                ) { Text("Добавить") } },
                 dismissButton = { TextButton(onClick = close) { Text("Отмена") } },
             )
         }

@@ -72,7 +72,7 @@ class PrivateInputDeviceTest {
         }
     }
 
-    /** Аналог перекодирования для ручного обмена: EXIF не попадает в копию для отправки. */
+    /** Перекодирование JPEG: EXIF не попадает в копию для отправки. */
     private fun privateJpeg(file: File): ByteArray {
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE

@@ -62,7 +62,7 @@ class CaptureTools @Inject constructor(
     }
 
     /** Only the recompressed copy is shared. Never grant another app access to filesDir. */
-    suspend fun share(text: String, path: String?, chatGpt: Boolean): Intent = withContext(Dispatchers.IO) {
+    suspend fun share(text: String, path: String?): Intent = withContext(Dispatchers.IO) {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text.take(32_000))
@@ -82,12 +82,7 @@ class CaptureTools @Inject constructor(
             send.clipData = ClipData.newUri(context.contentResolver, "SnapTask", uri)
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        if (chatGpt) {
-            send.setPackage("com.openai.chatgpt")
-            if (send.resolveActivity(context.packageManager) != null) return@withContext send
-            send.setPackage(null)
-        }
-        Intent.createChooser(send, if (chatGpt) "Выберите ChatGPT" else "Напомнить другому")
+        Intent.createChooser(send, "Напомнить другому")
     }
 
     private fun bitmap(path: String): Bitmap {

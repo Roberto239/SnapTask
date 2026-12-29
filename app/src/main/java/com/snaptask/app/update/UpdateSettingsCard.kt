@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.snaptask.app.BuildConfig
+import com.snaptask.app.vlm.ModelChoice
 import com.snaptask.app.ui.components.SnapOutlinedButton
 
 @Composable
@@ -53,11 +53,11 @@ fun UpdateSettingsCard() {
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Обновления", style = MaterialTheme.typography.titleMedium)
-            Detail("SnapTask ${BuildConfig.VERSION_NAME}")
+            Detail("SnapTask")
             val next = release
             if (next != null && next.apk.sha256 != state.installedSha) {
                 Text(
-                    "Доступна версия ${next.versionName} · ${size(next.apk.size)}",
+                    "Доступно обновление · ${size(next.apk.size)}",
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleSmall,
                 )
@@ -84,18 +84,29 @@ fun UpdateSettingsCard() {
             if (state.active != null || !next?.packs.isNullOrEmpty()) {
                 HorizontalDivider()
                 Text("Офлайн-модели", style = MaterialTheme.typography.titleSmall)
-                Detail("Выбрана: ${state.active ?: "встроенная модель"}. Пакеты скачиваются отдельно от приложения.")
+                Detail("Активна: ${if (state.selectedModel == ModelChoice.PACK_17B && ModelChoice.PACK_17B in state.installed) "Qwen3-1.7B" else "Qwen3-0.6B"}")
                 if (state.active != null) {
-                    TextButton(onClick = vm::builtIn, enabled = ready) { Text("Вернуть встроенную модель") }
+                    if (state.selectedModel == ModelChoice.PACK_17B) {
+                        TextButton(onClick = vm::chooseBuiltIn, enabled = ready) { Text("Выбрать Qwen3-0.6B") }
+                    } else {
+                        TextButton(onClick = vm::choosePack, enabled = ready) { Text("Выбрать Qwen3-1.7B") }
+                    }
+                    TextButton(onClick = vm::builtIn, enabled = ready) { Text("Удалить пакет 1.7B") }
                 }
                 next?.packs?.forEach { pack ->
                     Text("${pack.id} · v${pack.version} · ${size(pack.archive.size)}")
                     val blocked = pack.incompatible(state.ramBytes)
                     when {
-                        pack.relativePath == state.active -> Detail("Активна")
                         blocked != null -> Detail(blocked)
                         pack.relativePath in state.installed -> {
-                            SnapOutlinedButton(onClick = { vm.pack(pack) }, enabled = ready) { Text("Выбрать модель") }
+                            SnapOutlinedButton(
+                                onClick = {
+                                    if (state.selectedModel == pack.relativePath) vm.chooseBuiltIn() else vm.choosePack()
+                                },
+                                enabled = ready,
+                            ) {
+                                Text(if (state.selectedModel == pack.relativePath) "Выбрать Qwen3-0.6B" else "Выбрать Qwen3-1.7B")
+                            }
                         }
                         else -> {
                             Detail("После распаковки: ${size(pack.unpackedSize)}. Требуется ${pack.ramGb} ГБ ОЗУ.")

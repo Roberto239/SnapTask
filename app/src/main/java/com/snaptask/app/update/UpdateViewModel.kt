@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.snaptask.app.vlm.ModelChoice
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -29,6 +30,7 @@ internal data class UpdateState(
     val wifiOnly: Boolean = true,
     val ramBytes: Long = 0,
     val active: String? = null,
+    val selectedModel: String = ModelChoice.PACK_17B,
     val installedSha: String = "",
     val installed: Set<String> = emptySet(),
     val saved: Map<String, Long> = emptyMap(),
@@ -69,7 +71,12 @@ internal class UpdateViewModel @Inject constructor(
                 memory.totalMem
             }
             val installedSha = runCatching { installer.installedSha256() }.getOrDefault("")
-            state.update { it.copy(configured = catalog.configured(), ramBytes = ram, installedSha = installedSha) }
+            state.update {
+                it.copy(
+                    configured = catalog.configured(), ramBytes = ram, installedSha = installedSha,
+                    selectedModel = ModelChoice.selected(context),
+                )
+            }
             installer.restore()
             packs.cleanup()
             downloads.cleanup(release.value)
@@ -137,12 +144,27 @@ internal class UpdateViewModel @Inject constructor(
             throw UpdateFailure("Повреждённый архив модели удалён.")
         }
         archive.delete()
-        notice("Модель выбрана. Если она уже была загружена в память, перезапустите приложение.")
+        ModelChoice.select(context, pack.relativePath)
+        notice("Выбрана ${pack.id}. Если модель уже была загружена, перезапустите приложение.")
     }
 
     fun builtIn() = run("Переключение модели") {
         packs.useBuiltIn()
-        notice("Выбрана встроенная модель.")
+        ModelChoice.select(context, ModelChoice.BUILTIN_06B)
+        notice("Выбрана встроенная модель Qwen3-0.6B.")
+    }
+
+    fun chooseBuiltIn() = run("Переключение модели") {
+        ModelChoice.select(context, ModelChoice.BUILTIN_06B)
+        notice("Выбрана встроенная модель Qwen3-0.6B.")
+    }
+
+    fun choosePack() = run("Переключение модели") {
+        val pack = release.value?.packs?.firstOrNull { it.id == "qwen3-1.7b" }
+            ?: throw UpdateFailure("Пакет 1.7B отсутствует в подписанном каталоге.")
+        if (!packs.installed(pack)) throw UpdateFailure("Сначала скачайте и распакуйте пакет 1.7B.")
+        ModelChoice.select(context, pack.relativePath)
+        notice("Выбрана основная модель Qwen3-1.7B.")
     }
 
     fun removePartial(asset: Artifact) = run("Удаление файла") {
@@ -199,7 +221,8 @@ internal class UpdateViewModel @Inject constructor(
                             loading = false, step = null, progress = null, downloading = null,
                             daily = catalog.prefs.getBoolean("daily", false),
                             wifiOnly = catalog.prefs.getBoolean("wifi", true),
-                            active = active, installed = installed, saved = saved,
+                            active = active, selectedModel = ModelChoice.selected(context),
+                            installed = installed, saved = saved,
                         )
                     }
                 }

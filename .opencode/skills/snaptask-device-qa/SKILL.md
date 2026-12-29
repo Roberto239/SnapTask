@@ -57,7 +57,9 @@ $x.SelectNodes('//node[@package="com.snaptask.app.testbed" and (@text!="" or @co
 & .\.opencode\skills\snaptask-device-qa\scripts\run-device-tests.ps1
 ```
 
-Скрипт проверяет целевой пакет, запускает `SignedIndexDeviceTest`, `EventJsonDeviceTest`, `PrivateInputDeviceTest`, `MigrationsTest`, `OfflineAnalysisBenchmark` (7 тестов, метрики `SnapTaskBench`), `PhotoTextDialogTest` при масштабе шрифта 1,5 и 6 тестов GigaAM отдельными процессами. При добавлении тестов обновляй ожидаемые числа в скрипте. На production instrumentation не запускать.
+Скрипт проверяет целевой пакет, запускает `SignedIndexDeviceTest`, `PrivateInputDeviceTest`, `MigrationsTest`, `OfflineAnalysisBenchmark` (6 тестов, метрики `SnapTaskBench`), `PhotoTextDialogTest` при масштабе шрифта 1,5 и 6 тестов GigaAM отдельными процессами. При добавлении тестов обновляй ожидаемые числа в скрипте. На production instrumentation не запускать.
+
+`ModelSwitchDeviceTest` проверяет переключение 1.7B ↔ 0.6B при наличии локального архива `no_backup/update-downloads/041526033a8dd49a5c5b481e14f857aefdfad13dbd3e0bf126f9fa8eba10167b.zip` и подписанного каталога в `no_backup/signed-update.json`.
 
 `PhotoWorkflowDeviceTest` проверяет исправления текста, выбор событий и чек-лист без записи задач. Запускать отдельно на разблокированном телефоне по [инструкции](../../../docs/benchmarks.md#как-повторить).
 

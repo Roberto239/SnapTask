@@ -114,7 +114,10 @@ class QwenEventEngine @Inject constructor(
     }
 
     private suspend fun generate(plan: EventPlan, deadline: Long): QwenOutput {
-        val pack = QwenPacks.active(context)?.takeUnless { it == failed }
+        val chosen = ModelChoice.selected(context)
+        val pack = if (chosen == ModelChoice.PACK_17B) {
+            QwenPacks.active(context)?.takeUnless { it == failed }
+        } else null
         if (pack != null) {
             try {
                 return ensureLoaded(pack).generate(plan, deadline)

@@ -1,6 +1,5 @@
 package com.snaptask.app.ai
 
-import com.snaptask.app.vlm.EventExtraction
 import com.snaptask.app.vlm.ExtractionContext
 import com.snaptask.app.vlm.VlmEngine
 import javax.inject.Inject
@@ -16,11 +15,4 @@ class AiAnalyzer @Inject internal constructor(
         val engine = if (events.any { it.usedModel }) "Qwen3" else "разбор по правилам"
         return AnalysisResult(sortedEvents(events), "Офлайн · $engine. Проверьте события перед сохранением.")
     }
-
-    /** Ручной мост ChatGPT: формирует запрос и разбирает вставленный ответ без API-ключей. */
-    fun manualPrompt(ocrText: String, context: ExtractionContext): String =
-        EventJson.prompt(ocrText, context)
-
-    fun parseManual(json: String, ocrText: String, context: ExtractionContext): List<EventExtraction> =
-        EventJson.parse(json, ocrText, context)
 }

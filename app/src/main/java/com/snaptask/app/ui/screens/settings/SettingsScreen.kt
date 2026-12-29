@@ -53,7 +53,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.snaptask.app.BuildConfig
 import com.snaptask.app.ai.AiSettingsCard
 import com.snaptask.app.data.backup.SnapshotKind
 import com.snaptask.app.domain.ThemeMode
@@ -416,7 +415,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "SnapTask ${BuildConfig.VERSION_NAME}",
+                    text = "SnapTask",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -477,7 +476,7 @@ fun SettingsScreen(
             text = {
                 Text(
                     "Текущие задачи, категории, чек-листы и вложения будут заменены содержимым архива. " +
-                        "Внешний ZIP SnapTask 1.5.0 не содержит фото и аудио. После проверки архива " +
+                        "Внешний ZIP не содержит фото и аудио. После проверки архива " +
                         "сохраним текущие данные с вложениями вместо прежней копии «До импорта». Продолжить?",
                 )
             },

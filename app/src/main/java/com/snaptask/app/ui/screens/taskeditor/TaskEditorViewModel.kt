@@ -345,19 +345,6 @@ class TaskEditorViewModel @Inject constructor(
         }
     }
 
-    fun sendToChatGpt(includePhoto: Boolean) = runAction("Готовлю запрос…") {
-        val path = state.value.photoPath ?: error("Добавьте фото")
-        val prompt = ai.manualPrompt(layout(path), context())
-        channel.send(TaskEditorEvent.Share(tools.share(prompt, path.takeIf { includePhoto }, true), false))
-    }
-
-    fun pasteManual(json: String) = runAction("Проверяю ответ…") {
-        val path = state.value.photoPath ?: error("Добавьте фото")
-        require(json.length in 2..64_000) { "Проверьте размер ответа" }
-        val parsed = ai.parseManual(json, layout(path), context())
-        present(parsed, "ChatGPT · ручной импорт", reviewAll = true)
-    }
-
     fun share(includePhoto: Boolean) = runAction("Готовлю напоминание…") {
         val current = state.value
         require(current.title.isNotBlank()) { "Введите название" }
@@ -373,7 +360,7 @@ class TaskEditorViewModel @Inject constructor(
                 appendLine((if (it.isDone) "✓ " else "• ") + it.text)
             }
         }.trim()
-        channel.send(TaskEditorEvent.Share(tools.share(message, current.photoPath.takeIf { includePhoto }, false), true))
+        channel.send(TaskEditorEvent.Share(tools.share(message, current.photoPath.takeIf { includePhoto }), true))
     }
 
     fun importSchedule(uri: Uri) = runAction("Читаю расписание…") {

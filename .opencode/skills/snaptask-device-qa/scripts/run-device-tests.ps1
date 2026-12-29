@@ -22,12 +22,11 @@ function Test-Group([string]$Classes, [int]$Expected) {
 
 $suite = @(
     "com.snaptask.app.update.SignedIndexDeviceTest",
-    "com.snaptask.app.ai.EventJsonDeviceTest",
     "com.snaptask.app.ai.PrivateInputDeviceTest",
     "com.snaptask.app.data.local.MigrationsTest",
     "com.snaptask.app.vlm.OfflineAnalysisBenchmark"
 )
-Test-Group ($suite -join ",") 7
+Test-Group ($suite -join ",") 6
 & $Adb -s $Serial logcat -d -s SnapTaskBench:I | Select-Object -Last 4
 Test-Group "com.snaptask.app.ui.screens.taskeditor.PhotoTextDialogTest" 1
 
@@ -37,4 +36,4 @@ foreach ($method in $methods) {
     Test-Group "com.snaptask.app.voice.GigaAmModelInstrumentedTest#$method" 1
 }
 Test-Group "com.snaptask.app.voice.GigaAmRepeatInstrumentedTest" 1
-Write-Output "OK: 7 device tests + 1 editor test + 6 voice tests on $target"
+Write-Output "OK: 6 device tests + 1 editor test + 6 voice tests on $target"
