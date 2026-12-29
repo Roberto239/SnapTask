@@ -12,6 +12,10 @@ SHA-256 каталога `update.json`: `487c3f2c058c1c6cbc8e0fcd0a553da3db50d56
 
 ## Local changes
 
+В кандидате 1.5.0 улучшено распознавание смешанных русских и латинских букв, дат и номеров кабинетов. Рукописный разбор сохраняет уверенно прочитанные числа. Для объявлений и билетов уточнены название и место, отфильтрованы время оплаты и типичные часы работы. [Замеры на русскоязычных документах](docs/russian-ocr.md).
+
+Локальный подписанный APK весит 609 702 991 байт. Его SHA-256 равен `b7d04e9e4a3a32ef474d64a4719b17e824b480b516f85f7c4913ca6069de0e7c`. Подписанный `update.json` имеет SHA-256 `1fd67c05c281ca6b6845d9abb519571262d72e0d845bdb62aabeaff2fda17fa3`. Кандидат подготовлен отдельно от опубликованной сборки. В проверке исходного кода прошли 217 тестов из 32 наборов.
+
 В локальной сборке SnapTask QA от 29 декабря добавлены исправление текста до анализа через **Действия → Исправить текст с фото**, оценка уверенности OCR и массовый выбор новых напоминаний без дублей. Если распознавание цифр ненадёжно, приложение предлагает проверить поля. Распознаются английские даты на билетах и время AM/PM. Время печати кассового чека отфильтровывается по признакам чека. Сведения и ссылки на опубликованный выпуск ниже относятся к прежнему APK.
 
 [Результаты измерений на 36 публичных снимках](docs/benchmarks.md#real-photo-benchmark) · [Как исправить текст](docs/online-ai.md#photo-text-review)
@@ -312,7 +316,7 @@ adb shell am instrument -w -e class com.snaptask.app.voice.GigaAmRepeatInstrumen
 - 26 фото-кейсов: QA-фото `crowded`/`overwrite`/`angle`, медицинский скриншот, чек-листы, повторения (включая «по будням», «каждые 2 недели», «ежегодно 9 мая»), приоритеты, отказ от выдуманных моделью полей; для Qwen-маршрута проверяется и ответ модели, и эвристический fallback без ответа;
 - 22 голосовых кейса: `SpokenTextNormalizer.normalize` → маршрутизация → `EventParser` (время словами, «в два часа дня» → 14:00, порядковые даты, «через N», повторы, «по будням», «ежегодно девятого мая», списки, вечер/утро).
 
-В `:app:testDebugUnitTest` 30 наборов и 208 тестов. Среди них `AiPolicyTest`, `UpdateSecurityTest`, `OcrLayoutTest`, `OcrPostProcessingTest`, `PhotoEventTest`, `BarcodeReaderTest`, `TextScheduleTest`, `ScheduleFormatsTest`, `StudyScheduleTest`, `ReminderScheduleTest`, `ReminderPlanTest`, `BackupArchiveTest`, `VoiceEditParserTest` и `ThemeModeTest`. Набор из 48 эталонных примеров выполняется внутри двух тестовых методов.
+В `:app:testDebugUnitTest` 32 набора и 217 тестов. Среди них `AiPolicyTest`, `UpdateSecurityTest`, `OcrLayoutTest`, `OcrPostProcessingTest`, `PhotoEventTest`, `BarcodeReaderTest`, `TextScheduleTest`, `ScheduleFormatsTest`, `StudyScheduleTest`, `ReminderScheduleTest`, `ReminderPlanTest`, `BackupArchiveTest`, `VoiceEditParserTest` и `ThemeModeTest`. Набор из 48 эталонных примеров выполняется внутри двух тестовых методов.
 
 Каждый кейс проверяет маршрут `EventParser.shouldUseQwen`, нормализованный текст (для голоса) и все 8 полей; тест включён в `:app:testDebugUnitTest`. При намеренном изменении поведения парсера или нормализатора эталоны обновляются вместе с тестом, а сообщение об ошибке показывает кейс, поле, ожидаемое и фактическое значение.
 

@@ -118,9 +118,20 @@ class OnnxOcrEngine @Inject constructor(
         val bitmap = PhotoStorage.decodePhoto(imagePath, MAX_IMAGE_SIDE) ?: return OcrResult.EMPTY
         try {
             val boxes = detect(bitmap)
+            // All calls are serialized. Share the staging buffers of the largest crop for this frame.
+            val scratch = floatBuffer(3 * MAX_RECOGNIZER_WIDTH * 48)
+            val pixels = IntArray(MAX_RECOGNIZER_WIDTH * 48)
             val printed = boxes.map { box ->
                 currentCoroutineContext().ensureActive()
-                recognizeBox(bitmap, box, box.readingCrop(boxes, bitmap.width, bitmap.height))
+                val crop = box.readingCrop(boxes, bitmap.width, bitmap.height)
+                val line = recognizeBox(bitmap, box, crop, scratch, pixels)
+                // A vertical border can look like a leading digit. Require a second read
+                // from the image to confirm a calendar date, never just trim the digit.
+                if (!RussianOcr.malformedDate(line.text)) return@map line
+                val narrow = box.readingCrop(boxes, bitmap.width, bitmap.height, wide = false)
+                if (narrow == crop) return@map line
+                val retry = recognizeBox(bitmap, box, narrow, scratch, pixels)
+                if (retry.confidence >= .80f && RussianOcr.confirmedDate(line.text, retry.text)) retry else line
             }
             val lines = retryUncertain(bitmap, printed).filter { it.text.isNotBlank() }
             val text = OcrLayout.document(lines, bitmap.height)
@@ -142,6 +153,8 @@ class OnnxOcrEngine @Inject constructor(
     private fun createSession(assetPath: String): OrtSession {
         val model = context.assets.open(assetPath).use { it.readBytes() }
         val options = OrtSession.SessionOptions().apply {
+            // The high-resolution detector runs once per image. Do not retain its peak arena.
+            if (assetPath == "ocr/det.onnx") setCPUArenaAllocator(false)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             setIntraOpNumThreads(4)
             setInterOpNumThreads(1)
@@ -215,6 +228,8 @@ class OnnxOcrEngine @Inject constructor(
         source: Bitmap,
         rect: TextBox,
         crop: TextBox,
+        data: FloatBuffer,
+        pixels: IntArray,
     ): OcrLine {
         val targetHeight = 48
         var targetWidth = (crop.width * targetHeight.toFloat() / crop.height)
@@ -227,7 +242,6 @@ class OnnxOcrEngine @Inject constructor(
             Rect(0, 0, targetWidth, targetHeight), Paint(Paint.FILTER_BITMAP_FLAG),
         )
 
-        val pixels = IntArray(targetWidth * targetHeight)
         scaled.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
         scaled.recycle()
 
@@ -235,8 +249,14 @@ class OnnxOcrEngine @Inject constructor(
         // Без него модель часто теряет день месяца и последнюю цифру короткого времени.
         val inputWidth = max(MIN_RECOGNIZER_WIDTH, targetWidth)
         val area = inputWidth * targetHeight
-        val data = floatBuffer(3 * area)
-        for (i in pixels.indices) {
+        data.clear()
+        data.limit(3 * area)
+        if (inputWidth > targetWidth) {
+            for (row in 0 until 3 * targetHeight) {
+                for (x in targetWidth until inputWidth) data.put(row * inputWidth + x, 0f)
+            }
+        }
+        for (i in 0 until targetHeight * targetWidth) {
             val color = pixels[i]
             val red = (color shr 16) and 0xFF
             val green = (color shr 8) and 0xFF
@@ -272,7 +292,13 @@ class OnnxOcrEngine @Inject constructor(
     /** Проверяем каждую сомнительную рамку отдельно: хороший печатный текст вокруг остаётся на месте. */
     private suspend fun retryUncertain(source: Bitmap, printed: List<OcrLine>): List<OcrLine> {
         val dense = printed.size >= 12 && printed.count { it.confidence > .9f } >= printed.size / 2
-        var budget = if (dense) 4 else MAX_HANDWRITING_BOXES
+        // A notebook page has long lines. A busy poster/table has many short cells.
+        val longLines = printed.count { it.box!!.width >= source.width * .42f }
+        var budget = when {
+            dense -> 4
+            printed.size >= 12 && longLines < printed.size / 3 -> 6
+            else -> MAX_HANDWRITING_BOXES
+        }
         return printed.flatMap { line ->
             val box = requireNotNull(line.box)
             if (budget <= 0 || !OcrQuality.shouldRetry(line, dense, source.height)) return@flatMap listOf(line)
@@ -297,7 +323,9 @@ class OnnxOcrEngine @Inject constructor(
                 OcrQuality.assess(line.text), line.confidence,
                 OcrQuality.assess(candidates.joinToString("\n") { it.text }), averageConfidence(candidates),
             )
-            if (useRetry) candidates else listOf(line)
+            val protectDigits = line.confidence >= .80f &&
+                RussianOcr.losesNumbers(line.text, candidates.joinToString(" ") { it.text })
+            if (useRetry && !protectDigits) candidates else listOf(line)
         }
     }
 

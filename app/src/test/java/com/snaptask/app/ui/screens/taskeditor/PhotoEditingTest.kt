@@ -21,6 +21,15 @@ class PhotoEditingTest {
         assertFalse(reading("Семинар").uncertainNumbers)
     }
 
+    @Test fun ambiguousDatesAndRepairedDigitsNeedReview() {
+        fun check(text: String) = PhotoReading.from(
+            OcrResult(text, listOf(OcrLine(text, .99f)), .99f, 20)
+        ).uncertainNumbers
+        assertTrue(check("101.07.2021"))
+        assertTrue(check("Кабинет 3О4"))
+        assertFalse(check("Кабинет 304"))
+    }
+
     @Test fun correctionOnlyChangesOcrAndInvalidatesItsOldConfidence() {
         val before = TaskEditorUiState(photoPath = "photo.jpg", recognizedText = "Семинар 12:30",
             notes = "Уточнить адрес", photoTextDraft = "Семинар 12:50", photoReading = PhotoReading(92, true))

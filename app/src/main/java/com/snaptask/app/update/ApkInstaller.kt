@@ -131,24 +131,7 @@ internal class ApkInstaller @Inject constructor(
         try {
             check(prefs.edit().putInt(SESSION, id).remove("message").commit())
             sessions.openSession(id).use { session ->
-                val digest = MessageDigest.getInstance("SHA-256")
-                apk.inputStream().use { input ->
-                    session.openWrite("base.apk", 0L, release.apk.size).use { output ->
-                        val buffer = ByteArray(128 * 1024)
-                        while (true) {
-                            job.ensureActive()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            digest.update(buffer, 0, n)
-                            output.write(buffer, 0, n)
-                        }
-                        session.fsync(output)
-                    }
-                }
-                if (digest.digest().joinToString("") { "%02x".format(it) } != release.apk.sha256) {
-                    apk.delete()
-                    throw UpdateFailure("Файл APK изменился. Установка отменена.")
-                }
+                stage(session, apk, release)
                 // PackageInstaller supplies status and the system confirmation Intent as fill-in extras.
                 val target = Intent(context, InstallResultReceiver::class.java).setAction(INSTALL_ACTION)
                     .putExtra(SESSION, id)
@@ -167,6 +150,29 @@ internal class ApkInstaller @Inject constructor(
             runCatching { sessions.abandonSession(id) }
             finish("Установка прервана.")
             throw e
+        }
+    }
+
+    /** The same copy and second digest check are exercised by the uncommitted QA session. */
+    internal suspend fun stage(session: PackageInstaller.Session, apk: File, release: Release) {
+        val job = currentCoroutineContext()
+        val digest = MessageDigest.getInstance("SHA-256")
+        apk.inputStream().use { input ->
+            session.openWrite("base.apk", 0L, release.apk.size).use { output ->
+                val buffer = ByteArray(128 * 1024)
+                while (true) {
+                    job.ensureActive()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                    output.write(buffer, 0, n)
+                }
+                session.fsync(output)
+            }
+        }
+        if (digest.digest().joinToString("") { "%02x".format(it) } != release.apk.sha256) {
+            apk.delete()
+            throw UpdateFailure("Файл APK изменился. Установка отменена.")
         }
     }
 

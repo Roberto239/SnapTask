@@ -96,11 +96,18 @@ data class TextBox(
  * поля до половины высоты строки, но не за середину зазора до соседней ячейки.
  * Исходную геометрию сохраняем для группировки строк и рукописного распознавания.
  */
-internal fun TextBox.readingCrop(boxes: List<TextBox>, imageWidth: Int, imageHeight: Int): TextBox {
+internal fun TextBox.readingCrop(
+    boxes: List<TextBox>, imageWidth: Int, imageHeight: Int, wide: Boolean = true,
+): TextBox {
     val padding = min(height / 2, width / 4)
-    var x0 = max(0, left - padding)
+    val horizontal = when {
+        !wide -> min(height / 4, padding)
+        width > height * 4 -> height * 3 / 4
+        else -> padding
+    }
+    var x0 = max(0, left - horizontal)
     var y0 = max(0, top - padding)
-    var x1 = min(imageWidth, right + padding)
+    var x1 = min(imageWidth, right + horizontal)
     var y1 = min(imageHeight, bottom + padding)
     for (other in boxes) {
         if (other.left < right && other.right > left) {
@@ -163,16 +170,16 @@ object DbDetector {
             }
         }
 
-        val visited = BooleanArray(mask.size)
+        // Clear a dilated pixel when it is queued. The original mask still holds the scores.
         val queue = IntArray(mask.size)
         val boxes = ArrayList<TextBox>()
 
         for (start in dilated.indices) {
-            if (!dilated[start] || visited[start]) continue
+            if (!dilated[start]) continue
             var head = 0
             var tail = 0
             queue[tail++] = start
-            visited[start] = true
+            dilated[start] = false
 
             var minX = start % width
             var maxX = minX
@@ -204,8 +211,8 @@ object DbDetector {
                         val xx = x + dx
                         if (xx !in 0 until width) continue
                         val next = yy * width + xx
-                        if (dilated[next] && !visited[next]) {
-                            visited[next] = true
+                        if (dilated[next]) {
+                            dilated[next] = false
                             queue[tail++] = next
                         }
                     }

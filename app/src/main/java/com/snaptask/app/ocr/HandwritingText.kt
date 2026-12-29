@@ -54,6 +54,12 @@ object HandwritingText {
     }
 
     private fun expandCompactTime(match: MatchResult): String {
+        val prefix = match.groupValues[1].trimEnd()
+        val digits = match.groupValues[2] + match.groupValues[3]
+        // A four-digit year after a date is not a time unless there is an explicit preposition.
+        if (digits.toIntOrNull() in 1900..2099 && prefix.substringAfterLast(' ').lowercase() !in setOf("в", "к", "на")) {
+            return match.value
+        }
         val hour = match.groupValues[2].toIntOrNull() ?: return match.value
         val minute = match.groupValues[3].toIntOrNull() ?: return match.value
         if (hour !in 0..23 || minute !in 0..59) return match.value

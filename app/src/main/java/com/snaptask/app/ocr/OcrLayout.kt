@@ -102,10 +102,10 @@ object OcrLayout {
     }
 
     fun document(lines: List<OcrLine>, imageHeight: Int = 0): String {
-        if (lines.any { it.box == null }) return clean(lines.joinToString("\n") { it.text })
+        if (lines.any { it.box == null }) return clean(lines.joinToString("\n") { RussianOcr.repair(it.text) })
         val parts = lines.mapNotNull { line ->
             val box = requireNotNull(line.box)
-            val text = normalize(url.replace(line.text, " "))
+            val text = normalize(RussianOcr.repair(url.replace(line.text, " ")))
             val edge = edgeIcon(box, imageHeight)
             when {
                 isNoise(text) || box.width <= 0 || box.height <= 0 -> null

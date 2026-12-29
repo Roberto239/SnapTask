@@ -30,6 +30,20 @@ object EventValidation {
             """понедельник|вторник|среда|четверг|пятница|суббота|воскресенье|событие с фотографии)$""",
     )
     private val teacherLabel = Regex("""(?iu)^(?:преподаватель|учитель|лектор)\b""")
+    private val generic = Regex(
+        """(?iu)^(?:объявление|внимание|приглашение|афиша|расписание (?:занятий|лекций|встреч)|""" +
+            """(?:электронный |входной )?билет|информация|уважаемые (?:жители|родители|студенты))[\s!:.,]*$""",
+    )
+    internal fun isHeading(line: String): Boolean = generic.matches(line.trim())
+
+    private val seat = Regex("""(?iu)\bряд\s*[:№]?\s*\d+\s*[,| ]*\s*место\s*[:№]?\s*\d+\b""")
+    private val venue = Regex(
+        """(?iu)(?:^|\s)(?:ул\.|улица|проспект|пр-т|пер\.|площадь)\s*[^|]{2,52}?[ ,]+\d{1,4}[а-я]?\b""",
+    )
+    private val ticketEvent = Regex(
+        """(?iu)^(?:концерт|спектакль|фестиваль|матч|турнир|выставка|лекция|соревнования|""" +
+            """по [а-яё -]+ среди)\b""",
+    )
     private val sentenceBreak = Regex("""[!?] +|(?<=[а-яёa-z]{3})\. +(?=[А-ЯЁA-Z])""")
     private val quantity = Regex("""\d+""")
     private val detailStart = Regex("""(?iu)^(?:взять|с собой|принести|адрес|кабинет|ауд\.?|зал|место|этаж)\b""")
@@ -64,7 +78,11 @@ object EventValidation {
                 EventHeuristics.extractDayOfMonthDate(source, proposed) == proposed
         }
         val evidence = row?.evidence ?: source
-        val title = semanticTitle(row?.title ?: event.title, evidence)
+        val seatInfo = if (slots.size <= 1) seat.find(evidence)?.value else null
+        val lines = evidence.lines()
+        val subject = if (seatInfo == null) null else lines.filter { ticketEvent.containsMatchIn(it) }
+            .mapNotNull { semanticTitle(it, evidence) }.singleOrNull()
+        val title = subject ?: semanticTitle(row?.title ?: event.title, evidence)
             ?: sourceTitle(evidence)
             ?: if (event.checklist.isNotEmpty()) "Список дел" else "Событие с фотографии"
         val proposed = event.description.trim()
@@ -76,8 +94,16 @@ object EventValidation {
                 sentenceBreak.findAll(it).count() <= 1
         }
         val structured = row?.summary(end)
+        val address = if (seatInfo == null) null else lines.firstNotNullOfOrNull { line ->
+            if (line.contains("юр.", true) || line.contains("юридический", true)) return@firstNotNullOfOrNull null
+            val match = venue.find(line) ?: return@firstNotNullOfOrNull null
+            val prefix = line.take(match.range.first).trim(' ', ',')
+            val name = Regex("[«\"]([^»\"]{2,42})[»\"]").find(prefix)?.groupValues?.get(1)
+            listOfNotNull(name, match.value.trim()).joinToString(", ")
+        }
         val summary = when {
             !structured.isNullOrEmpty() -> structured
+            seatInfo != null && address != null -> sentence(address) + " " + sentence(seatInfo)
             detail != null -> sentence(detail)
             else -> detailSource.lineSequence().filter { detailStart.containsMatchIn(it) && !isDump(it, detailSource) }
                 .firstOrNull { !it.equals(title, true) }?.let(::sentence).orEmpty()
@@ -127,7 +153,7 @@ object EventValidation {
             .replace(leadingPreposition, "")
             .trim(' ', '«', '»', '"', ',', ':', '-', '–', '—', '.')
         if (title.length !in 2..TITLE_LIMIT || title.count(Char::isLetter) < 2 ||
-            meta.matches(title) || teacherLabel.containsMatchIn(title) || OcrLayout.isNoise(title) ||
+            meta.matches(title) || isHeading(title) || teacherLabel.containsMatchIn(title) || OcrLayout.isNoise(title) ||
             labelChain.findAll(title).count() > 1 || !grounded(title, evidence)
         ) return null
         return sentenceCase(title)

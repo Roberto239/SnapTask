@@ -33,6 +33,7 @@ object OcrQuality {
         if (box.width < 24 || box.height < 10 || box.width < .75f * box.height) return false
         if (dense && (OcrLayout.edgeIcon(box, height) || box.width < 1.6f * box.height)) return false
         if (line.text.isNotEmpty() && OcrLayout.isNoise(line.text)) return false
+        if (line.confidence >= .94f && line.text.isNotBlank()) return false
         return if (dense) line.confidence < .82f else shouldTryFallback(assess(line.text), line.confidence)
     }
 

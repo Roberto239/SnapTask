@@ -596,6 +596,7 @@ object EventParser {
     }
 
     private fun contentLine(line: String): String? {
+        if (EventValidation.isHeading(line)) return null
         if (NOISE.containsMatchIn(line)) return null
         val stripped = stripFieldLabel(line)
         if (stripped.length < 2) return null

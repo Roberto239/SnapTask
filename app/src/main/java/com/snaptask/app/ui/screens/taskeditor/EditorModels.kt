@@ -11,6 +11,7 @@ import com.snaptask.app.domain.TaskPriority
 import com.snaptask.app.domain.TaskTitleValidator
 import com.snaptask.app.ocr.OcrQuality
 import com.snaptask.app.ocr.OcrResult
+import com.snaptask.app.ocr.RussianOcr
 import com.snaptask.app.study.StudySchedule
 import com.snaptask.app.vlm.EventExtraction
 import java.time.Duration
@@ -34,7 +35,13 @@ data class PhotoReading(val confidence: Int, val uncertainNumbers: Boolean) {
     companion object {
         fun from(result: OcrResult) = PhotoReading(
             (result.confidence.coerceIn(0f, 1f) * 100).toInt(),
-            result.lines.any { it.confidence < OcrQuality.FALLBACK_CONFIDENCE_TRIGGER && it.text.any(Char::isDigit) },
+            result.lines.any { line ->
+                line.text.any(Char::isDigit) && (
+                    line.confidence < OcrQuality.FALLBACK_CONFIDENCE_TRIGGER ||
+                        RussianOcr.malformedDate(line.text) ||
+                        RussianOcr.repair(line.text).count(Char::isDigit) > line.text.count(Char::isDigit)
+                    )
+            },
         )
     }
 }

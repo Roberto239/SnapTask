@@ -8,7 +8,7 @@ class OcrPostProcessingTest {
     @Test
     fun `reading crop recovers clipped digits and stays inside the image`() {
         val line = TextBox(96, 304, 571, 333)
-        assertEquals(TextBox(82, 290, 585, 347), line.readingCrop(listOf(line), 1200, 800))
+        assertEquals(TextBox(75, 290, 592, 347), line.readingCrop(listOf(line), 1200, 800))
         val edge = TextBox(1, 0, 98, 19)
         assertEquals(TextBox(0, 0, 100, 20), edge.readingCrop(listOf(edge), 100, 20))
     }
