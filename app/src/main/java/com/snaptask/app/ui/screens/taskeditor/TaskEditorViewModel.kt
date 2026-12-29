@@ -79,7 +79,6 @@ class TaskEditorViewModel @Inject constructor(
     private var original: TaskEntity? = null
     private var originalPhoto: String? = null
     private var originalVoice: String? = null
-    private var cachedLayout: Pair<String, String>? = null
     private var undo: TaskEditorUiState? = null
     private var existing = emptyList<TaskEntity>()
     private var voiceJob: Job? = null
@@ -223,7 +222,7 @@ class TaskEditorViewModel @Inject constructor(
     /** Photo-to-checklist: only a real list structure counts, and the user can undo the fill. */
     fun checklistFromPhoto() = runAction("Ищу список на фото…") {
         val path = state.value.photoPath ?: return@runAction
-        val text = state.value.recognizedText.takeIf { it.isNotBlank() } ?: layout(path)
+        val text = layout(path)
         val found = ChecklistExtractor.extractTextList(text).items
         require(found.isNotEmpty()) { "На фото не найден список. Добавьте пункты вручную." }
         val existingItems = state.value.checklist.map { it.text.trim().lowercase() }.toSet()
@@ -250,8 +249,8 @@ class TaskEditorViewModel @Inject constructor(
     private fun setPhoto(path: String?) {
         val old = state.value.photoPath
         if (old != null && old != originalPhoto && old != path) files.delete(old)
-        cachedLayout = null
-        edit { it.copy(photoPath = path, recognizedText = "", review = emptyList(), analysisStatus = null) }
+        edit { it.copy(photoPath = path, recognizedText = "", photoReading = null, photoTextDraft = null,
+            review = emptyList(), analysisStatus = null) }
     }
 
     private fun runAction(progress: String, block: suspend () -> Unit) {
@@ -302,12 +301,31 @@ class TaskEditorViewModel @Inject constructor(
     private fun context() = ExtractionContext(categories = state.value.categories.map { it.name })
 
     private suspend fun layout(path: String): String {
-        cachedLayout?.takeIf { it.first == path }?.let { return it.second }
-        val result = ocr.recognize(path).text
+        val current = state.value
+        if (current.photoPath != path) throw CancellationException()
+        if (current.recognizedText.isNotBlank()) return current.recognizedText
+        val result = ocr.recognize(path)
         if (state.value.photoPath != path) throw CancellationException()
-        cachedLayout = path to result
-        _state.update { it.copy(recognizedText = result) }
-        return result
+        _state.update { it.copy(recognizedText = result.text, photoReading = PhotoReading.from(result)) }
+        return result.text
+    }
+
+    fun editPhotoText() = runAction("Читаю фото…") {
+        val path = state.value.photoPath ?: return@runAction
+        val text = layout(path)
+        _state.update { it.copy(photoTextDraft = text) }
+    }
+
+    fun changePhotoText(text: String?) {
+        _state.update { if (it.photoTextDraft == null) it else it.copy(photoTextDraft = text) }
+    }
+
+    fun applyPhotoText() {
+        val current = state.value
+        val draft = current.photoTextDraft ?: return
+        if (current.busy || current.photoPath == null || draft.isBlank() || draft.length > PHOTO_TEXT_LIMIT) return
+        edit { it.withPhotoText(draft) }
+        analyzePhoto()
     }
 
     fun analyzePhoto() = runAction("Читаю фото…") {
@@ -316,12 +334,14 @@ class TaskEditorViewModel @Inject constructor(
         _state.update { it.copy(progress = "Ищу события…") }
         val result = ai.analyze(text, context())
         if (state.value.photoPath != path) return@runAction
+        val reading = state.value.photoReading
+        val status = listOfNotNull(result.status, reading?.status).joinToString(" ")
         val classes = StudySchedule.parse(text)
         if (classes.size >= 2 && classes.size > result.events.size) {
             val hint = if (classes.size > 10) " С фото показаны первые 10 занятий. Для остальных импортируйте файл." else ""
-            presentSchedule(classes.take(10), result.status + hint)
+            presentSchedule(classes.take(10), status + hint)
         } else {
-            present(result.events, result.status)
+            present(result.events, status, reviewAll = reading?.uncertainNumbers == true)
         }
     }
 
@@ -391,6 +411,10 @@ class TaskEditorViewModel @Inject constructor(
         _state.update { s ->
             s.copy(review = s.review.mapIndexed { i, old -> if (i == index) updated else old }, errorMessage = null)
         }
+    }
+
+    fun selectNewReminders(select: Boolean) {
+        _state.update { if (it.busy) it else it.selectNewReminders(select) }
     }
 
     fun dismissReview() {

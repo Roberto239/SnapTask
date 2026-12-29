@@ -13,7 +13,8 @@ class AiAnalyzer @Inject internal constructor(
 ) {
     suspend fun analyze(ocrText: String, context: ExtractionContext): AnalysisResult {
         val events = local.describeEvents(ocrText, context)
-        return AnalysisResult(sortedEvents(events), "Офлайн · Qwen3. Проверьте события перед сохранением.")
+        val engine = if (events.any { it.usedModel }) "Qwen3" else "разбор по правилам"
+        return AnalysisResult(sortedEvents(events), "Офлайн · $engine. Проверьте события перед сохранением.")
     }
 
     /** Ручной мост ChatGPT: формирует запрос и разбирает вставленный ответ без API-ключей. */

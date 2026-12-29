@@ -19,8 +19,8 @@ internal object ChecklistExtractor {
     private val PLACEHOLDER = Regex(
         "(?iu)^\\s*(нет|пусто|ничего|none|null|-–—)\\s*$",
     )
-    private val BULLET = Regex("^\\s*(?:[-–—•*·▪◦]|\\d{1,2}[.)]|\\[[ xX]?])\\s+(.+)$")
-    private val BULLET_PREFIX = Regex("^(?:[-–—•*·▪◦]|\\d{1,2}[.)]|\\[[ xX]?])\\s*")
+    private val BULLET = Regex("""^\s*(?:(?:[-–—•*·▪◦]|\d{1,2}[.)])\s+|(?:\[[ xX]?]|[☐□])\s*)(.+)$""")
+    private val BULLET_PREFIX = Regex("""^(?:[-–—•*·▪◦☐□]|\d{1,2}[.)]|\[[ xX]?])\s*""")
     private val INLINE = Regex("^(.{2,70}?)\\s*:\\s*(\\S.*)$")
     private val HEADER = Regex("^(.{2,70}?)\\s*:\\s*$")
     private val NOISE = Regex(

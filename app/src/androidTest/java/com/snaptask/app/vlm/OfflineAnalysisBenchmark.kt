@@ -6,10 +6,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.SystemClock
 import android.util.Log
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.snaptask.app.MainActivity
+import com.snaptask.app.benchmarkActivity
 import com.snaptask.app.ocr.OnnxOcrEngine
 import com.snaptask.app.ocr.ParseqEngine
 import java.io.File
@@ -42,7 +41,7 @@ class OfflineAnalysisBenchmark {
         try {
             writeNote(note)
             // Keep the process in the foreground on devices that suspend background tests.
-            ActivityScenario.launch(MainActivity::class.java).use {
+            benchmarkActivity().use {
                 runBlocking {
                     repeat(4) { iteration ->
                         val start = SystemClock.elapsedRealtime()

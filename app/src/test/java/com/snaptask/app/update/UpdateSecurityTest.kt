@@ -67,13 +67,17 @@ class UpdateSecurityTest {
         assertFalse(current.accepts(candidate.copy(signers = setOf("B")), release))
         assertFalse(current.accepts(candidate.copy(sha256 = "b".repeat(64)), release))
         assertTrue(candidate.accepts(candidate, release))
+        assertTrue(candidate.copy(sha256 = "b".repeat(64)).accepts(candidate, release))
         assertFalse(current.copy(signers = emptySet()).accepts(candidate.copy(signers = emptySet()), release))
     }
 
     @Test fun previouslySeenCatalogsAreRejectedAsReplay() {
-        val seen = setOf("a".repeat(64))
-        assertTrue(catalogAlreadySeen("a".repeat(64), seen))
-        assertFalse(catalogAlreadySeen("b".repeat(64), seen))
+        val old = "a".repeat(64)
+        val current = "b".repeat(64)
+        val seen = setOf(old, current)
+        assertTrue(isCatalogReplay(old, current, seen))
+        assertFalse(isCatalogReplay(current, current, seen))
+        assertFalse(isCatalogReplay("c".repeat(64), current, seen))
     }
 
     @Test fun lengthsRangesAndIgnoredResume() {

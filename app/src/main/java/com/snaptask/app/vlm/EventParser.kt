@@ -415,6 +415,10 @@ object EventParser {
             extractTime(match.groupValues[2])?.let { return it }
         }
 
+        // На билете цена 15.15 может идти раньше даты концерта. Сначала ищем явное HH:MM.
+        for (line in lines) {
+            if (containsDate(line)) findTime(TIME, line)?.let { return it }
+        }
         // 2. Время в одной строке с датой: «Дата назначения 14.12.2026 09.20».
         for (line in lines) {
             if (!containsDate(line)) continue

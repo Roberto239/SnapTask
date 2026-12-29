@@ -169,6 +169,10 @@ fun TaskEditorScreen(onClose: () -> Unit, viewModel: TaskEditorViewModel = hiltV
                     DropdownMenuItem(text = { Text("Напомнить другому") }, onClick = { open(Popup.SHARE) },
                         enabled = state.title.isNotBlank())
                     if (state.photoPath != null) {
+                        DropdownMenuItem(text = { Text("Исправить текст с фото") }, onClick = {
+                            menu = false
+                            viewModel.editPhotoText()
+                        })
                         DropdownMenuItem(text = { Text("Отправить в ChatGPT") }, onClick = { open(Popup.MANUAL) })
                         DropdownMenuItem(text = { Text("Вставить ответ") }, onClick = { open(Popup.PASTE) })
                     }
@@ -291,6 +295,9 @@ fun TaskEditorScreen(onClose: () -> Unit, viewModel: TaskEditorViewModel = hiltV
         }
     }
     if (state.review.isNotEmpty()) ReviewSheet(state, viewModel)
+    state.photoTextDraft?.let { text ->
+        PhotoTextDialog(text, state.photoReading, viewModel::changePhotoText, viewModel::applyPhotoText)
+    }
     if (state.showVoiceSheet) VoiceInputSheet(
         phase = state.voicePhase, text = state.voiceText, error = state.voiceError,
         onStop = viewModel::stopVoiceInput, onRetry = viewModel::startVoiceInput, onCancel = viewModel::cancelVoiceInput,
@@ -389,6 +396,37 @@ fun TaskEditorScreen(onClose: () -> Unit, viewModel: TaskEditorViewModel = hiltV
         }
         null -> Unit
     }
+}
+
+@Composable
+internal fun PhotoTextDialog(
+    text: String,
+    reading: PhotoReading?,
+    change: (String?) -> Unit,
+    analyze: () -> Unit,
+) {
+    val dismiss = { change(null) }
+    val overLimit = text.length > PHOTO_TEXT_LIMIT
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Текст с фото") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                reading?.let { Text(it.status, style = MaterialTheme.typography.bodySmall) }
+                OutlinedTextField(
+                    value = text, onValueChange = { change(it) },
+                    label = { Text("Исправьте ошибки распознавания") },
+                    minLines = 3, maxLines = 9, modifier = Modifier.fillMaxWidth(),
+                    colors = snapFieldColors(), isError = overLimit,
+                )
+                if (overLimit) Text("Сократите текст до $PHOTO_TEXT_LIMIT символов.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = analyze, enabled = text.isNotBlank() && !overLimit) { Text("Разобрать текст") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } },
+    )
 }
 
 @Composable

@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 private const val JOB_ID = 0x534E4150
 
 @Singleton
-internal class UpdateCatalog @Inject constructor(@ApplicationContext private val context: Context) {
+internal class UpdateCatalog @Inject constructor(@param:ApplicationContext private val context: Context) {
     val release = MutableStateFlow<Release?>(null)
     val checking = MutableStateFlow(false)
     val prefs by lazy { context.getSharedPreferences("updates-v1", Context.MODE_PRIVATE) }
@@ -67,13 +67,15 @@ internal class UpdateCatalog @Inject constructor(@ApplicationContext private val
             checking.value = true
             try {
                 val key = pin ?: throw UpdateFailure("В этой сборке не установлен открытый ключ обновлений.")
+                // A background job can be the first call after process death, before Settings opens.
+                cached()
                 val bytes = fetchIndex()
                 currentCoroutineContext().ensureActive()
                 val next = SignedIndex.read(bytes, key)
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                     .joinToString("") { "%02x".format(it) }
                 val seen = prefs.getStringSet("seen-catalog", emptySet()).orEmpty()
-                if (catalogAlreadySeen(digest, seen) && digest != cachedDigest) {
+                if (isCatalogReplay(digest, cachedDigest, seen)) {
                     throw UpdateFailure("Устаревший или противоречивый выпуск отклонён.")
                 }
                 val output = index.startWrite()

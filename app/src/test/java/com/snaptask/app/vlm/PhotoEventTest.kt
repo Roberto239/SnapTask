@@ -12,6 +12,62 @@ import org.junit.Test
 class PhotoEventTest {
     private val context = ExtractionContext(EventParser.DEFAULT_CATEGORIES, LocalDate.of(2026, 12, 15))
 
+    @Test fun ticketDatesAndMixedScriptMeridiemAreNormalized() {
+        val ticket = EventParser.parseEvents("Концерт\nWED NOV 17 2021 8:00 РM", context).single()
+        assertEquals(LocalDate.of(2021, 11, 17), ticket.date)
+        assertEquals(LocalTime.of(20, 0), ticket.time)
+        assertEquals("0:05", PrintedSchedule.normalize("12:05 AM"))
+        assertEquals("12:05", PrintedSchedule.normalize("12:05p.m."))
+        assertEquals("2028-02-29", PrintedSchedule.normalize("February 29, 2028"))
+        assertEquals("Feb 29 2027", PrintedSchedule.normalize("Feb 29 2027"))
+        assertEquals("2027-09-10", PrintedSchedule.normalize("Sept. 10, 2027"))
+        assertEquals("19:45", PrintedSchedule.normalize("19:45"))
+    }
+
+    @Test fun ticketPriceBeforeAnExplicitTimeIsNotTheStartTime() {
+        val source = "Балкон\n$15.15 $15.15\nКонцерт\nWED NOV 17 2021 8:00 РM"
+        val event = EventParser.parseEvents(source, context).single()
+        assertEquals(LocalDate.of(2021, 11, 17), event.date)
+        assertEquals(LocalTime.of(20, 0), event.time)
+        val appointment = EventParser.parseEvents("Встреча 14.12.2026 09.20", context).single()
+        assertEquals(LocalTime.of(9, 20), appointment.time)
+    }
+
+    @Test fun russianPrintedNoticeWithDayPart() {
+        val event = EventParser.parseEvents("Субботник\n21 сего апрѣля. Собираться к 9 ч. утра.", context).single()
+        assertEquals(LocalDate.of(2027, 4, 21), event.date)
+        assertEquals(LocalTime.of(9, 0), event.time)
+        assertEquals("19:00", PrintedSchedule.normalize("7 часов вечера"))
+    }
+
+    @Test fun receiptTimesAreNotAppointmentsButExplicitPickupStillIs() {
+        val receipt = "Cashier: FastLane3\n13:37:34\n10/23/10\nCASH\nCHANGE 1.01\nTerm:23 | Store:738 | 13:38:09"
+        val event = EventParser.parseEvents(receipt, context).single()
+        assertNull(event.time)
+        assertNull(event.date)
+        val pickup = EventParser.parseEvents("$receipt\nЗабрать заказ 18.12.2026 в 16:30", context).single()
+        assertEquals(LocalDate.of(2026, 12, 18), pickup.date)
+        assertEquals(LocalTime.of(16, 30), pickup.time)
+        val note = "Завтра в 10:00 кассир принимает оплату наличными"
+        assertEquals(note, PrintedSchedule.normalize(note))
+    }
+
+    @Test fun oneAppointmentKeepsChecklistAndActionsAlongsideInterval() {
+        val source = "Собеседование 20.12.2026 10:00–11:00\nКабинет 203"
+        val withItems = EventParser.parseEvents("$source\n☐Паспорт\n□ Анкета", context).single()
+        assertEquals(listOf("Паспорт", "Анкета"), withItems.checklist)
+        val withAction = EventParser.parseEvents("$source\nВзять паспорт", context).single()
+        assertTrue(withAction.description.contains("10:00–11:00"))
+        assertTrue(withAction.description.contains("Взять паспорт"))
+    }
+
+    @Test fun modelCannotBorrowADetailFromAnotherAppointment() {
+        val source = "Лекция 19.12.2026 14:00\nПрактика 20.12.2026 16:00 Принести микроскоп"
+        val events = EventParser.parseEvents(source, context, "1|Лекция|Принести микроскоп")
+        assertEquals(2, events.size)
+        assertFalse(events.first().description.contains("микроскоп"))
+    }
+
     @Test
     fun `clean table and interleaved old OCR yield two consecutive appointments`() {
         val clean = """

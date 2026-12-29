@@ -33,6 +33,7 @@ object EventValidation {
     private val sentenceBreak = Regex("""[!?] +|(?<=[а-яёa-z]{3})\. +(?=[А-ЯЁA-Z])""")
     private val quantity = Regex("""\d+""")
     private val detailStart = Regex("""(?iu)^(?:взять|с собой|принести|адрес|кабинет|ауд\.?|зал|место|этаж)\b""")
+    private val actionStart = Regex("""(?iu)^(?:взять|с собой|принести|подготовить|не забыть)\b""")
     private val temporalCue = Regex(
         """(?iu)\b(?:сегодня|завтра|послезавтра|понедельник[а-яё]*|вторник[а-яё]*|сред[ауые]|""" +
             """четверг[а-яё]*|пятниц[а-яё]*|суббот[а-яё]*|воскресень[а-яё]*|через|числа|число)\b""",
@@ -67,20 +68,28 @@ object EventValidation {
             ?: sourceTitle(evidence)
             ?: if (event.checklist.isNotEmpty()) "Список дел" else "Событие с фотографии"
         val proposed = event.description.trim()
-        // Детали могут прийти из любой строки снимка (кабинет, преподаватель, адрес),
-        // поэтому проверяем их по всему OCR, а не только по строке события.
+        // Общие детали допустимы для одной записи. В расписании они должны относиться к её строке.
+        val detailSource = if (slots.size > 1) evidence else source
         val detail = proposed.takeIf {
-            it.isNotBlank() && !isDump(it, source) && grounded(it, source) &&
+            it.isNotBlank() && !isDump(it, detailSource) && grounded(it, detailSource) &&
                 it.trimEnd('.', ' ').lowercase() != title.lowercase() &&
                 sentenceBreak.findAll(it).count() <= 1
         }
         val structured = row?.summary(end)
-        val description = when {
+        val summary = when {
             !structured.isNullOrEmpty() -> structured
             detail != null -> sentence(detail)
-            else -> evidence.lineSequence().filter { detailStart.containsMatchIn(it) && !isDump(it, evidence) }
+            else -> detailSource.lineSequence().filter { detailStart.containsMatchIn(it) && !isDump(it, detailSource) }
                 .firstOrNull { !it.equals(title, true) }?.let(::sentence).orEmpty()
         }
+        val action = detailSource.lineSequence().firstOrNull {
+            actionStart.containsMatchIn(it) && it.any(Char::isWhitespace) && !isDump(it, detailSource) &&
+                EventSchedule.times(it).isEmpty() && !it.equals("С собой", ignoreCase = true) &&
+                !it.equals(title, true) && !summary.contains(it.trimEnd('.'), ignoreCase = true)
+        }
+        val description = if (summary.isNotBlank() && action != null && event.checklist.isEmpty()) {
+            "$summary ${sentence(action)}".takeIf { it.length <= DESCRIPTION_LIMIT } ?: summary
+        } else summary
         val checklist = event.checklist.filter {
             it.isNotBlank() && it.length <= 96 && !isDump(it, source) && grounded(it, source)
         }.distinct().take(24)

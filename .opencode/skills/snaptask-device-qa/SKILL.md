@@ -57,7 +57,13 @@ $x.SelectNodes('//node[@package="com.snaptask.app.testbed" and (@text!="" or @co
 & .\.opencode\skills\snaptask-device-qa\scripts\run-device-tests.ps1
 ```
 
-Скрипт проверяет целевой пакет, запускает `SignedIndexDeviceTest`, `EventJsonDeviceTest`, `PrivateInputDeviceTest`, `MigrationsTest`, `OfflineAnalysisBenchmark` (9 тестов, метрики `SnapTaskBench`) и 6 тестов GigaAM отдельными процессами. При добавлении тестов обновляй ожидаемые числа в скрипте. На production instrumentation не запускать.
+Скрипт проверяет целевой пакет, запускает `SignedIndexDeviceTest`, `EventJsonDeviceTest`, `PrivateInputDeviceTest`, `MigrationsTest`, `OfflineAnalysisBenchmark` (7 тестов, метрики `SnapTaskBench`), `PhotoTextDialogTest` при масштабе шрифта 1,5 и 6 тестов GigaAM отдельными процессами. При добавлении тестов обновляй ожидаемые числа в скрипте. На production instrumentation не запускать.
+
+`PhotoWorkflowDeviceTest` проверяет исправления текста, выбор событий и чек-лист без записи задач. Запускать отдельно на разблокированном телефоне по [инструкции](../../../docs/benchmarks.md#как-повторить).
+
+`RealPhotoBenchmark` запускается отдельно через `scripts/run-real-photos.ps1` из корня проекта. Для двух моделей см. [порядок подготовки QA](../../../docs/benchmarks.md#real-photo-benchmark). Проверяй полноту отчёта через `scripts/photo_report.py`. Буфер logcat на XOS перезаписывается до конца прогона. Окно для замеров и теста редактора содержит только тестовые данные и может отображаться поверх заблокированного экрана.
+
+**Не запускай `uiautomator dump` параллельно с `am instrument`:** на XOS это вызывает `UiAutomationService already registered!` и падение процесса теста.
 
 ## Проверка обновлений на testbed
 

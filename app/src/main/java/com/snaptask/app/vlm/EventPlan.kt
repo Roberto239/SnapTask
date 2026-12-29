@@ -55,7 +55,7 @@ internal class EventPlan private constructor(
 
     companion object {
         fun from(text: String, context: ExtractionContext): EventPlan {
-            val source = OcrLayout.clean(text.take(24_000))
+            val source = PrintedSchedule.normalize(OcrLayout.clean(text.take(24_000)))
             if (source.isBlank()) return EventPlan(source, emptyList(), false)
             val rows = EventSchedule.rows(source, context.today)
                 .distinctBy { it.date to it.start }
@@ -73,6 +73,7 @@ internal class EventPlan private constructor(
                         category = EventCategories.resolve("", "$title\n${row.evidence}", context.categories),
                         priority = EventHeuristics.detectPriority(row.evidence),
                         recurrence = recurrence,
+                        checklist = if (rows.size == 1) ChecklistExtractor.extractTextList(source).items else emptyList(),
                         rawText = "", durationMs = 0, generatedTokens = 0,
                     )
                     Candidate(event, row.evidence)

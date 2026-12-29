@@ -66,7 +66,8 @@ internal data class Release(
 }
 
 /** Защита от повтора уже принятого каталога без числовых кодов версии. */
-internal fun catalogAlreadySeen(digest: String, seen: Set<String>): Boolean = digest in seen
+internal fun isCatalogReplay(digest: String, current: String, seen: Set<String>): Boolean =
+    digest != current && digest in seen
 
 private val githubAsset = Regex(
     """/$REPOSITORY/releases/download/[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,159}""",

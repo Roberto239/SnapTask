@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.snaptask.app.domain.RecurrenceUnit
+import com.snaptask.app.inferenceWindow
 import com.snaptask.app.vlm.EventParser
 import com.snaptask.app.vlm.SpokenTextNormalizer
 import java.nio.ByteBuffer
@@ -13,6 +14,7 @@ import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -28,6 +30,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class GigaAmModelInstrumentedTest {
+    @get:Rule val foreground = inferenceWindow()
 
     private val today = LocalDate.of(2026, 12, 15)
 

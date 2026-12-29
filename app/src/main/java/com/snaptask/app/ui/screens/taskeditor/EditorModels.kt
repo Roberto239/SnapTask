@@ -9,6 +9,8 @@ import com.snaptask.app.domain.RecurrenceUnit
 import com.snaptask.app.domain.ReminderOffsets
 import com.snaptask.app.domain.TaskPriority
 import com.snaptask.app.domain.TaskTitleValidator
+import com.snaptask.app.ocr.OcrQuality
+import com.snaptask.app.ocr.OcrResult
 import com.snaptask.app.study.StudySchedule
 import com.snaptask.app.vlm.EventExtraction
 import java.time.Duration
@@ -22,6 +24,20 @@ const val EDITOR_ACTION_PHOTO = "photo"
 internal val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 data class ChecklistDraft(val text: String = "", val isDone: Boolean = false)
+
+internal const val PHOTO_TEXT_LIMIT = 24_000
+
+data class PhotoReading(val confidence: Int, val uncertainNumbers: Boolean) {
+    val status: String get() = "Уверенность OCR $confidence %" +
+        if (uncertainNumbers) ". Сверьте цифры на фото, особенно дату и время." else ""
+
+    companion object {
+        fun from(result: OcrResult) = PhotoReading(
+            (result.confidence.coerceIn(0f, 1f) * 100).toInt(),
+            result.lines.any { it.confidence < OcrQuality.FALLBACK_CONFIDENCE_TRIGGER && it.text.any(Char::isDigit) },
+        )
+    }
+}
 
 enum class VoicePhase { IDLE, LOADING, LISTENING, PROCESSING }
 
@@ -58,6 +74,8 @@ data class TaskEditorUiState(
     val voicePath: String? = null,
     val sharedAt: Long? = null,
     val recognizedText: String = "",
+    val photoReading: PhotoReading? = null,
+    val photoTextDraft: String? = null,
     val review: List<ReviewItem> = emptyList(),
     val reviewFromFile: Boolean = false,
     val analysisStatus: String? = null,
@@ -77,6 +95,10 @@ data class TaskEditorUiState(
     val hasContent: Boolean get() = !isNew || title.isNotBlank() || notes.isNotBlank() ||
         dueDate != null || checklist.isNotEmpty() || voicePath != null
     val selected: List<ReviewItem> get() = review.filter { it.selected }
+    fun selectNewReminders(select: Boolean): TaskEditorUiState = copy(
+        review = review.map { it.copy(selected = select && it.duplicate == null, merge = false) },
+        errorMessage = null,
+    )
     val canSaveSelection: Boolean get() {
         val chosen = selected
         if (chosen.isEmpty() || chosen.any { !it.valid }) return false
@@ -85,6 +107,15 @@ data class TaskEditorUiState(
         }
         return slots.distinct().size == slots.size
     }
+}
+
+internal fun TaskEditorUiState.withPhotoText(text: String): TaskEditorUiState {
+    require(photoPath != null && text.isNotBlank() && text.length <= PHOTO_TEXT_LIMIT)
+    return copy(
+        recognizedText = text.trim(), photoTextDraft = null,
+        photoReading = photoReading.takeIf { text.trim() == recognizedText.trim() },
+        analysisStatus = null,
+    )
 }
 
 internal fun TaskEditorUiState.withTask(

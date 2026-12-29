@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.snaptask.app.domain.RecurrenceUnit
 import com.snaptask.app.domain.TaskPriority
@@ -66,18 +68,34 @@ internal fun ReviewSheet(state: TaskEditorUiState, vm: TaskEditorViewModel) {
                 if (count > 1) "Найдено $count ${reminderNoun(count)}" else "Проверьте напоминание",
                 style = MaterialTheme.typography.titleLarge,
             )
-            state.analysisStatus?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
-            if (state.hasContent) {
-                Text(
-                    if (count > 1) "Выбранные задачи сохранятся отдельно. Текущая форма останется открытой."
-                    else "Проверьте изменения перед заполнением текущей формы.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                state.analysisStatus?.let { status ->
+                    item { Text(status, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                }
+                if (state.hasContent) {
+                    item {
+                        Text(
+                            if (count > 1) "Выбранные задачи сохранятся отдельно. Текущая форма останется открытой."
+                            else "Проверьте изменения перед заполнением текущей формы.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (count > 1) {
+                    item {
+                        Row(Modifier.fillMaxWidth()) {
+                            TextButton(onClick = { vm.selectNewReminders(true) }, modifier = Modifier.weight(1f),
+                                enabled = !state.busy && state.review.any { it.duplicate == null }) {
+                                Text("Выбрать новые")
+                            }
+                            TextButton(onClick = { vm.selectNewReminders(false) }, modifier = Modifier.weight(1f),
+                                enabled = !state.busy && selected > 0) { Text("Снять выбор") }
+                        }
+                    }
+                }
                 itemsIndexed(state.review) { i, item ->
                     ReviewCard(item, state, showCheck = count > 1 || item.duplicate != null) {
                         vm.changeReview(i, it)
@@ -143,9 +161,9 @@ private fun ReviewCard(item: ReviewItem, state: TaskEditorUiState, showCheck: Bo
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (showCheck) Checkbox(checked = item.selected, enabled = !state.isSaving, onCheckedChange = {
-                    change(item.copy(selected = it))
-                })
+                if (showCheck) Checkbox(checked = item.selected, enabled = !state.isSaving,
+                    modifier = Modifier.semantics { contentDescription = "Выбрать напоминание ${e.title}" },
+                    onCheckedChange = { change(item.copy(selected = it)) })
                 OutlinedTextField(
                     value = e.title, onValueChange = { change(item.copy(event = e.copy(title = it))) },
                     label = { Text("Название") }, minLines = 1, maxLines = 3, modifier = Modifier.weight(1f),

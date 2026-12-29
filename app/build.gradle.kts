@@ -64,7 +64,7 @@ android {
         }
     }
 
-    sourceSets["androidTest"].assets.srcDir("schemas")
+    sourceSets["androidTest"].assets.setSrcDirs(listOf("src/androidTest/assets", "schemas"))
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

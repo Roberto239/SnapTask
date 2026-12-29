@@ -3,9 +3,11 @@ package com.snaptask.app.voice
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.snaptask.app.inferenceWindow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -17,6 +19,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class GigaAmRepeatInstrumentedTest {
+    @get:Rule val foreground = inferenceWindow()
 
     @Test
     fun threeSequentialTranscriptions() {
