@@ -10,10 +10,14 @@ import com.snaptask.app.domain.ModelMemory
 import com.snaptask.app.notifications.ReminderNotifications
 import com.snaptask.app.notifications.ReminderCoordinator
 import com.snaptask.app.ocr.OcrEngine
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import com.snaptask.app.vlm.QwenEventEngine
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @HiltAndroidApp
@@ -49,6 +53,7 @@ class SnapTaskApp : Application() {
         reminderNotifications.createChannel()
         reminderCoordinator.start()
         WeeklyBackupJob.schedule(this)
+        scope.launch(Dispatchers.Default) { restoreDailyUpdateCheck() }
         dataSeeder.seed()
         scope.launch {
             // ReminderCoordinator owns alarm restoration: calling rescheduleAll here would
@@ -57,6 +62,20 @@ class SnapTaskApp : Application() {
                 photoStorage.cleanupOrphans(tasksRepository.attachmentPaths())
             }
         }
+    }
+
+    /** Android drops JobScheduler jobs on APK replacement; restore the user's daily check. */
+    private fun restoreDailyUpdateCheck() {
+        if (!getSharedPreferences("updates-v1", MODE_PRIVATE).getBoolean("daily", false)) return
+        val scheduler = getSystemService(JobScheduler::class.java) ?: return
+        val jobId = 0x534E4150 // UpdateCatalog.JOB_ID
+        if (scheduler.getPendingJob(jobId) != null) return
+        val spec = JobInfo.Builder(jobId, ComponentName(this, com.snaptask.app.update.UpdateCheckJob::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+            .setPeriodic(24L * 3600 * 1000)
+            .setPersisted(true)
+            .build()
+        runCatching { scheduler.schedule(spec) }
     }
 
     override fun onTrimMemory(level: Int) {

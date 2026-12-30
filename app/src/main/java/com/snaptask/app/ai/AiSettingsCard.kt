@@ -26,8 +26,10 @@ import com.snaptask.app.vlm.ModelChoice
 fun AiSettingsCard() {
     val vm: UpdateViewModel = hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
-    val packInstalled = state.installed.contains(ModelChoice.PACK_17B)
-    val selected = state.selectedModel
+    val packAvailable = state.installed.contains(ModelChoice.PACK_17B) && state.ramBytes >= 6_000_000_000L
+    val selected = if (state.selectedModel == ModelChoice.PACK_17B && packAvailable) {
+        ModelChoice.PACK_17B
+    } else ModelChoice.BUILTIN_06B
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -47,7 +49,8 @@ fun AiSettingsCard() {
             ) {
                 RadioButton(
                     selected = selected == ModelChoice.PACK_17B,
-                    onClick = { if (packInstalled) vm.choosePack() },
+                    enabled = packAvailable,
+                    onClick = { vm.choosePack() },
                 )
                 Text("Qwen3-1.7B · основная модель", style = MaterialTheme.typography.bodyLarge)
             }
@@ -63,8 +66,10 @@ fun AiSettingsCard() {
             }
             Text(
                 when {
-                    !packInstalled -> "Пакет 1.7B ещё не загружен. Скачайте его в разделе «Обновления»; " +
-                        "до этого используется встроенная 0.6B."
+                    !state.installed.contains(ModelChoice.PACK_17B) ->
+                        "Пакет 1.7B ещё не загружен. Скачайте его в разделе «Обновления»; " +
+                            "до этого используется встроенная 0.6B."
+                    !packAvailable -> "Для пакета 1.7B требуется не менее 6 ГБ ОЗУ; используется встроенная 0.6B."
                     selected == ModelChoice.PACK_17B -> "Сейчас активна Qwen3-1.7B."
                     else -> "Сейчас активна встроенная Qwen3-0.6B."
                 },

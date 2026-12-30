@@ -84,14 +84,15 @@ fun UpdateSettingsCard() {
             if (state.active != null || !next?.packs.isNullOrEmpty()) {
                 HorizontalDivider()
                 Text("Офлайн-модели", style = MaterialTheme.typography.titleSmall)
-                Detail("Активна: ${if (state.selectedModel == ModelChoice.PACK_17B && ModelChoice.PACK_17B in state.installed) "Qwen3-1.7B" else "Qwen3-0.6B"}")
+                val canUsePack = state.installed.contains(ModelChoice.PACK_17B) && state.ramBytes >= 6_000_000_000L
+                Detail("Активна: ${if (state.selectedModel == ModelChoice.PACK_17B && canUsePack) "Qwen3-1.7B" else "Qwen3-0.6B"}")
                 if (state.active != null) {
                     if (state.selectedModel == ModelChoice.PACK_17B) {
                         TextButton(onClick = vm::chooseBuiltIn, enabled = ready) { Text("Выбрать Qwen3-0.6B") }
                     } else {
-                        TextButton(onClick = vm::choosePack, enabled = ready) { Text("Выбрать Qwen3-1.7B") }
+                        TextButton(onClick = vm::choosePack, enabled = ready && canUsePack) { Text("Выбрать Qwen3-1.7B") }
                     }
-                    TextButton(onClick = vm::builtIn, enabled = ready) { Text("Удалить пакет 1.7B") }
+                    TextButton(onClick = vm::builtIn, enabled = ready) { Text("Отключить пакет 1.7B") }
                 }
                 next?.packs?.forEach { pack ->
                     Text("${pack.id} · v${pack.version} · ${size(pack.archive.size)}")
@@ -99,14 +100,16 @@ fun UpdateSettingsCard() {
                     when {
                         blocked != null -> Detail(blocked)
                         pack.relativePath in state.installed -> {
-                            SnapOutlinedButton(
-                                onClick = {
-                                    if (state.selectedModel == pack.relativePath) vm.chooseBuiltIn() else vm.choosePack()
-                                },
-                                enabled = ready,
-                            ) {
-                                Text(if (state.selectedModel == pack.relativePath) "Выбрать Qwen3-0.6B" else "Выбрать Qwen3-1.7B")
-                            }
+                            if (pack.relativePath == ModelChoice.PACK_17B) {
+                                SnapOutlinedButton(
+                                    onClick = {
+                                        if (state.selectedModel == pack.relativePath) vm.chooseBuiltIn() else vm.choosePack()
+                                    },
+                                    enabled = ready && blocked == null,
+                                ) {
+                                    Text(if (state.selectedModel == pack.relativePath) "Выбрать Qwen3-0.6B" else "Выбрать Qwen3-1.7B")
+                                }
+                            } else Detail("Пакет установлен")
                         }
                         else -> {
                             Detail("После распаковки: ${size(pack.unpackedSize)}. Требуется ${pack.ramGb} ГБ ОЗУ.")

@@ -144,7 +144,7 @@ internal class UpdateViewModel @Inject constructor(
             throw UpdateFailure("Повреждённый архив модели удалён.")
         }
         archive.delete()
-        ModelChoice.select(context, pack.relativePath)
+        if (pack.relativePath == ModelChoice.PACK_17B) ModelChoice.select(context, ModelChoice.PACK_17B)
         notice("Выбрана ${pack.id}. Если модель уже была загружена, перезапустите приложение.")
     }
 
@@ -162,6 +162,7 @@ internal class UpdateViewModel @Inject constructor(
     fun choosePack() = run("Переключение модели") {
         val pack = release.value?.packs?.firstOrNull { it.id == "qwen3-1.7b" }
             ?: throw UpdateFailure("Пакет 1.7B отсутствует в подписанном каталоге.")
+        pack.incompatible(state.value.ramBytes)?.let { throw UpdateFailure(it) }
         if (!packs.installed(pack)) throw UpdateFailure("Сначала скачайте и распакуйте пакет 1.7B.")
         ModelChoice.select(context, pack.relativePath)
         notice("Выбрана основная модель Qwen3-1.7B.")
