@@ -52,7 +52,13 @@ fun AiSettingsCard() {
                     enabled = packAvailable,
                     onClick = { vm.choosePack() },
                 )
-                Text("Qwen3-1.7B · основная модель", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Qwen3-1.7B · основная модель",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (packAvailable) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Row(
                 Modifier.fillMaxWidth(),

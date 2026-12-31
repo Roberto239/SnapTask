@@ -55,7 +55,8 @@ function Publish-Asset($File, [string]$Name, [string]$Digest) {
     $asset = $release.assets | Where-Object { $_.name -ceq $Name }
     if (-not $asset) {
         $url = "https://uploads.github.com/repos/$Owner/$Repo/releases/$($release.id)/assets?name=$Name"
-        $arguments = '-q --http1.1 -fsS --speed-limit 10000 --speed-time 90 --max-time 1800 --config - ' +
+        $arguments = '-q --http1.1 -fsS --retry 5 --retry-delay 5 --retry-all-errors ' +
+            '--speed-limit 10000 --speed-time 90 --max-time 1800 --config - ' +
             '-H "Content-Type: application/octet-stream" -H "User-Agent: snaptask-release" ' +
             '-X POST --upload-file "' + $File.FullName + '" ' + $url
         $asset = (Invoke-WithInput 'curl.exe' $arguments "$cfgText`n" 1900000) | ConvertFrom-Json

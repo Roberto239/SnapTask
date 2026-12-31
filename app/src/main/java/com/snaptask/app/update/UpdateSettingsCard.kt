@@ -21,7 +21,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,7 +57,7 @@ fun UpdateSettingsCard() {
             if (next != null && next.apk.sha256 != state.installedSha) {
                 Text(
                     "Доступно обновление · ${size(next.apk.size)}",
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(next.changelog, style = MaterialTheme.typography.bodyMedium)
@@ -88,11 +87,11 @@ fun UpdateSettingsCard() {
                 Detail("Активна: ${if (state.selectedModel == ModelChoice.PACK_17B && canUsePack) "Qwen3-1.7B" else "Qwen3-0.6B"}")
                 if (state.active != null) {
                     if (state.selectedModel == ModelChoice.PACK_17B) {
-                        TextButton(onClick = vm::chooseBuiltIn, enabled = ready) { Text("Выбрать Qwen3-0.6B") }
+                        SnapOutlinedButton(onClick = vm::chooseBuiltIn, enabled = ready) { Text("Выбрать Qwen3-0.6B") }
                     } else {
-                        TextButton(onClick = vm::choosePack, enabled = ready && canUsePack) { Text("Выбрать Qwen3-1.7B") }
+                        SnapOutlinedButton(onClick = vm::choosePack, enabled = ready && canUsePack) { Text("Выбрать Qwen3-1.7B") }
                     }
-                    TextButton(onClick = vm::builtIn, enabled = ready) { Text("Отключить пакет 1.7B") }
+                    SnapOutlinedButton(onClick = vm::builtIn, enabled = ready) { Text("Отключить пакет 1.7B") }
                 }
                 next?.packs?.forEach { pack ->
                     Text("${pack.id} · v${pack.version} · ${size(pack.archive.size)}")
@@ -122,7 +121,7 @@ fun UpdateSettingsCard() {
                 }
             }
             if (pending) {
-                TextButton(onClick = vm::abortInstall) { Text("Отменить установку") }
+                SnapOutlinedButton(onClick = vm::abortInstall) { Text("Отменить установку") }
             }
         }
     }
@@ -175,7 +174,7 @@ private fun DownloadButton(
         else -> "Продолжить · ${size(saved)} из ${size(asset.size)}"
     }
     Button(onClick = start, enabled = ready) { Text(title) }
-    if (saved > 0 && ready) TextButton(onClick = { remove(asset) }) { Text("Удалить загрузку") }
+    if (saved > 0 && ready) SnapOutlinedButton(onClick = { remove(asset) }) { Text("Удалить загрузку") }
 }
 
 @Composable
@@ -190,8 +189,8 @@ private fun Progress(state: UpdateState, stop: (Boolean) -> Unit) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     if (asset != null) Row {
-        TextButton(onClick = { stop(false) }) { Text("Пауза") }
-        TextButton(onClick = { stop(true) }) { Text("Отмена") }
+        SnapOutlinedButton(onClick = { stop(false) }) { Text("Пауза") }
+        SnapOutlinedButton(onClick = { stop(true) }) { Text("Отмена") }
     }
 }
 
